@@ -356,6 +356,7 @@ uv run eta/build_arrivals.py run --force                 # redo days that are al
 uv run eta/build_arrivals.py run --routes 2097,1957      # only these route_ids
 uv run eta/build_arrivals.py run --no-shapes             # straight lines between stops instead of the real road line
 uv run eta/build_arrivals.py run --no-trip-id            # do not use trip_id to cut runs (if it changes too often)
+uv run eta/build_arrivals.py run --no-pings              # do not write the pings file (the ETA scripts need it, so skip it only if you do not train)
 uv run eta/build_arrivals.py show --vehicle DL51EV2595   # one bus step by step: pings, progress along route, arrivals
 ```
 
@@ -366,9 +367,9 @@ Stop the collector (or wait for a poll to finish) before running this, so the da
 
 1. **LOAD:** the stop list of every `route_id` (the longest trip in `stop_times.txt`) and the route line (real road shape by default). Cached after the first run.
 2. **MATCH:** for every ping, how far it is from its route line and how many metres along the route it is. Pings the collector flagged as GPS jumps are skipped.
-3. **RUNS:** pings are cut into runs (one trip of one bus). A new run starts after 300 s without a ping. One-off position spikes are removed. A trip that mostly moves **against** the direction of its route_id is marked `direction_ok = False` and not used. The report shows a `trip_id check` (pings per bus, route and trip_id group).
+3. **RUNS:** pings are cut into runs (one trip of one bus). A new run starts after 300 s without a ping, or when the bus's position along the route falls back by more than 250 m. One-off position spikes are removed. A trip that mostly moves **against** the direction of its route_id is marked `direction_ok = False` and not used. The report shows a `trip_id check` (pings per bus, route and trip_id group).
 4. **ARRIVALS:** between the two pings just before and just after a stop, the pass time is interpolated: `time = t1 + (stop_progress - progress1) / (progress2 - progress1) * (t2 - t1)`.
-5. **SAVE:** writes the files below, then prints a quality report.
+5. **SAVE:** writes the arrivals, runs and pings files below, then prints a quality report.
 
 ### Output files (in `data/arrivals/`)
 
@@ -376,14 +377,17 @@ Stop the collector (or wait for a poll to finish) before running this, so the da
 |---|---|
 | `<date>_arrivals.csv.gz` | one row per bus and stop passed |
 | `<date>_runs.csv.gz` | one row per run, with checks |
+| `<date>_pings.csv.gz` | the pings of the usable runs with their position along the route; used by the ETA scripts (`eta_eval.py`, `train_eta.py`, `train_eta_v2.py`). Skip it with `--no-pings` |
 | `<date>_settings.json` | the settings used; a day is rebuilt if its settings or data change |
 
 <details>
 <summary>Columns</summary>
 
-**arrivals:** `run_id`, `route_id`, `vehicle_id`, `trip_id`, `stop_idx` (0 is the first stop of the route_id), `stop_id`, `arrive_ts` (epoch seconds), `arrive_ist` (HH:MM:SS), `gap_s` (seconds between the two pings used), `span_m` (metres between them), `speed_kmh` (speed around the stop), `quality` (`good` gap up to 40 s, `ok` up to 90 s, `coarse` above that), `rep_speed_a` and `rep_speed_b` (the raw reported speed of the ping before and after the stop; empty for OTD rows).
+**arrivals:** `run_id`, `route_id`, `vehicle_id`, `trip_id`, `stop_idx` (0 is the first stop of the route_id), `stop_id`, `arrive_ts` (epoch seconds), `arrive_ist` (HH:MM:SS), `gap_s` (seconds between the two pings used), `span_m` (metres between them), `speed_kmh` (speed around the stop), `quality` (`good` gap up to 40 s, `ok` up to 90 s, `coarse` above that), `rep_speed_a` and `rep_speed_b` (the raw reported speed of the ping before and after the stop; empty for OTD rows), `stop_prog_m` (metres along the route where the stop is).
 
 **runs:** `run_id`, `vehicle_id`, `route_id`, `trip_id`, `off_route_share`, `t_start`, `t_end`, `n_pings`, `prog_start`, `prog_end`, `direction_ok`, `usable`.
+
+**pings:** `run_id`, `route_id`, `vehicle_id`, `ts` (ping time, epoch seconds), `prog` (metres along the route line), `speed_rep` (the raw reported speed), `calc_route_kmh` (speed along the route since the previous ping, empty when the gap is not between 15 and 120 s).
 </details>
 
 ### Settings
@@ -396,6 +400,7 @@ Stop the collector (or wait for a poll to finish) before running this, so the da
 | `--vmax` | 20 m/s | fastest believable speed for the spike filter |
 | `--no-shapes` | off | use straight lines between stops |
 | `--no-trip-id` | off | cut runs without using trip_id |
+| `--no-pings` | off | do not write the pings file |
 | `--force` | off | rebuild days that are up to date |
 
 ### Days and sessions

@@ -45,3 +45,4 @@ __pycache__/
 /gtfs/stop_times.txt
 /gtfs/stops.txt
 /gtfs/trips.txt
+.DS_Store

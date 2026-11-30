@@ -12,10 +12,10 @@ What is new compared with train_eta.py
   6. LEAVE-ONE-DAY-OUT TEST (--mode cv): train on all other days, test on each day, so the result does not depend on one day.
   7. A per-route check: where is the model worse than the historical ETA?
 
-   python train_eta_v2.py                    final model: train 60% / validation 20% / test 20% in time, ranges, ablations
-   python train_eta_v2.py --mode cv          leave-one-day-out test (slower)
-   python train_eta_v2.py --step 10          use every 10th ping (faster)
-   python train_eta_v2.py --threads 4 --cool 20   cooler on a fanless laptop: 4 threads, 20 s pause after every model (slower, same kind of result)
+   python eta/train_eta_v2.py                    final model: train 60% / validation 20% / test 20% in time, ranges, ablations
+   python eta/train_eta_v2.py --mode cv          leave-one-day-out test (slower)
+   python eta/train_eta_v2.py --step 10          use every 10th ping (faster)
+   python eta/train_eta_v2.py --threads 4 --cool 20   cooler on a fanless laptop: 4 threads, 20 s pause after every model (slower, same kind of result)
 While it runs, one live status line (stage, loop progress, LightGBM tree number and validation loss) is shown on the screen; it is not part of the printed result.
 Keep train_eta.py in the same folder (this script uses its loading code). Needs lightgbm (uv add lightgbm), else scikit-learn is used.
 """

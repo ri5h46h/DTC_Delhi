@@ -12,8 +12,8 @@ Split     = by TIME: first 60% train, next 20% validation (stops the training), 
 Output    = test errors of the model next to the simple rules, a test without the feed number, what the model uses most,
             and the saved model in models/.
 
-   python train_eta.py                      all days in data/arrivals
-   python train_eta.py --step 10            use every 10th ping (faster)
+   python eta/train_eta.py                      all days in data/arrivals
+   python eta/train_eta.py --step 10            use every 10th ping (faster)
 Needs lightgbm (uv add lightgbm). If it is missing, scikit-learn's HistGradientBoostingRegressor is used instead.
 """
 import argparse, json, os, pickle, sys, time
@@ -246,7 +246,7 @@ def load(folder, date):
         pg = pd.read_csv(f, dtype={"vehicle_id": str, "route_id": str})
         ar = pd.read_csv(str(f).replace("_pings", "_arrivals"), dtype={"vehicle_id": str, "route_id": str})
         if "stop_prog_m" not in ar:
-            raise SystemExit("The arrivals files have no stop_prog_m column. Run:  python build_arrivals.py run --force")
+            raise SystemExit("The arrivals files have no stop_prog_m column. Run:  python eta/build_arrivals.py run --force")
         pg["run_key"] = k * 10_000_000 + pg["run_id"]; ar["run_key"] = k * 10_000_000 + ar["run_id"]
         P.append(pg); A.append(ar)
     prog_.done()

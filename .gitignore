@@ -46,3 +46,7 @@ __pycache__/
 /gtfs/stops.txt
 /gtfs/trips.txt
 .DS_Store
+
+# caches and demo output
+/gtfs/.*.pkl
+/data_demo/

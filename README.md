@@ -88,7 +88,7 @@ API page: <https://delhi.transportstack.in/data-services/datadetails/7>
 
 1. Download the Delhi bus static data from <https://otd.delhi.gov.in/data/static>. [this is mostly not reachable or down]. The alternative source for the latest static GTFS Data is Transport Stack itself, visit <https://delhi.transportstack.in/data-services/datadetails/1> and the fill the form to be able to download the static data.
 2. If in case, the transport stack also has some issues while downloading the static GTFS zip, i have pushed the the latest version I downloaded inside the `/data` dir in the repo.
-3. Unzip it into a folder called `gtfs/` next to the scripts. You need `routes.txt`, `trips.txt`, `stops.txt` and `stop_times.txt`. `shapes.txt` (the real road line of each route) is used by the arrival script and is recommended.
+3. Unzip it into a folder called `gtfs/` in the project folder. You need `routes.txt`, `trips.txt`, `stops.txt` and `stop_times.txt`. `shapes.txt` (the real road line of each route) is used by the arrival script and is recommended.
 
 Note from the OTD documentation: the times inside `stop_times.txt` are rough estimates made by assuming a constant speed. We use the files for stop lists and route lines, not for real times.
 
@@ -105,31 +105,47 @@ You can paste only one key. The tool then runs with that feed and has no fallbac
 
 ```
 DTC_Delhi/
-
-├── delhi_bus_tui.py        tool 1: live explorer
-├── otd_collector.py        tool 2: collector
-├── build_arrivals.py       tool 3: arrival detection
-├── compare_feeds.py        tool 4: feed comparison
-├── requirements.txt
-├── .env.example            env file example
-├── gtfs/                   you add this (static GTFS files), not in git
-├── feed_compare_out/       created by compare_feeds.py (report and saved feed files)
-└── data/                   created by the tools, not in git
-    ├── clean/              one file per day: cleaned GPS pings
-    ├── health/             one file per day: one line per poll
-    ├── raw/                optional: untouched downloads (--save-raw)
-    └── arrivals/           output of build_arrivals.py
+├── README.md, LICENSE, pyproject.toml, requirements.txt, .env.example
+├── explorer/
+│   └── delhi_bus_tui.py        tool 1: live explorer (history ETA and AI ETA)
+├── collector/
+│   └── otd_collector.py        tool 2: collector
+├── eta/                        arrival detection and ETA
+│   ├── build_arrivals.py       tool 3: arrival detection
+│   ├── build_eta_table.py      typical stop-to-stop times (history ETA)
+│   ├── eta_eval.py             simple ETA rules compared on the arrival table
+│   ├── train_eta.py            ETA model v1
+│   ├── train_eta_v2.py         ETA model v2 (recent buses, ranges)
+│   ├── live_eta.py             AI ETA engine used live by the explorer
+│   └── replay_eta.py           test: replays a saved day through live_eta.py
+├── analytics/
+│   └── monitor_analytics.py    route monitoring and analytics
+├── tools/                      one-off checks
+│   ├── compare_feeds.py        tool 4: feed comparison
+│   ├── speed_probe.py          is the feed's speed field a real speed?
+│   ├── api_test.py             reads the sample feed file
+│   └── routeid_struct_check.py route_id structure check
+├── docs/                       extra documentation (arrivals.md)
+├── samples/                    small files kept in git: a feed download and the feed comparison report
+├── gtfs/                       you add this (static GTFS files), not in git
+├── models/                     saved ETA models, not in git
+└── data/                       created by the tools, not in git
+    ├── clean/                  one file per day: cleaned GPS pings
+    ├── health/                 one file per day: one line per poll
+    ├── raw/                    optional: untouched downloads (--save-raw)
+    ├── arrivals/               output of build_arrivals.py
+    └── analytics/              output of monitor_analytics.py
 ```
 
 ### 7. Run something
 
 ```bash
-uv run delhi_bus_tui.py --demo              # try the explorer with fake buses (no keys, no files)
-uv run delhi_bus_tui.py                     # live explorer
-uv run otd_collector.py run --demo          # try the collector with fake feeds (shows the fallback too)
-uv run otd_collector.py run                 # real collection
-uv run build_arrivals.py selftest           # check the arrival method on simulated buses
-uv run compare_feeds.py                     # compare the two live feeds
+uv run explorer/delhi_bus_tui.py --demo              # try the explorer with fake buses (no keys, no files)
+uv run explorer/delhi_bus_tui.py                     # live explorer
+uv run collector/otd_collector.py run --demo          # try the collector with fake feeds (shows the fallback too)
+uv run collector/otd_collector.py run                 # real collection
+uv run eta/build_arrivals.py selftest           # check the arrival method on simulated buses
+uv run tools/compare_feeds.py                     # compare the two live feeds
 ```
 
 The first run of the explorer and of the arrival script reads `stop_times.txt` (it is large) and saves a cache, so it can take a few minutes. Later runs start fast.
@@ -141,12 +157,12 @@ The first run of the explorer and of the arrival script reads `stop_times.txt` (
 A terminal app in the spirit of the One Delhi app. It uses a live feed and your static GTFS files.
 
 ```bash
-uv run delhi_bus_tui.py                          # Transport Stack feed (default)
-uv run delhi_bus_tui.py --using-otd              # OTD as the main feed (calculated speed only)
-uv run delhi_bus_tui.py --eta-speed calculated   # ETA uses the calculated speed (default: reported speed)
-uv run delhi_bus_tui.py --no-fallback            # never switch to the other feed
-uv run delhi_bus_tui.py --demo                   # fake buses, no keys or GTFS files needed (add --using-otd to see the OTD layout)
-uv run delhi_bus_tui.py --refresh 15             # seconds between feed updates (minimum 10)
+uv run explorer/delhi_bus_tui.py                          # Transport Stack feed (default)
+uv run explorer/delhi_bus_tui.py --using-otd              # OTD as the main feed (calculated speed only)
+uv run explorer/delhi_bus_tui.py --eta-speed calculated   # ETA uses the calculated speed (default: reported speed)
+uv run explorer/delhi_bus_tui.py --no-fallback            # never switch to the other feed
+uv run explorer/delhi_bus_tui.py --demo                   # fake buses, no keys or GTFS files needed (add --using-otd to see the OTD layout)
+uv run explorer/delhi_bus_tui.py --refresh 15             # seconds between feed updates (minimum 10)
 ```
 
 ### Screens
@@ -212,15 +228,15 @@ Collects live GPS data and cleans it, while **showing every step**. It is made t
 ### Commands
 
 ```bash
-uv run otd_collector.py run                 # live dashboard
-uv run otd_collector.py run --plain         # same steps as readable text (good for a log file: ... --plain > log.txt)
-uv run otd_collector.py run --once          # one poll, then stop (a quick test of your keys)
-uv run otd_collector.py run --demo          # fake feeds, no keys needed, saves to data_demo/ (includes a simulated outage)
-uv run otd_collector.py run --interval 15   # seconds between polls (default 15, minimum 10)
-uv run otd_collector.py run --save-raw      # also keep every untouched download in data/raw/
-uv run otd_collector.py run --using-otd     # OTD as the main feed (Transport Stack becomes the fallback)
-uv run otd_collector.py run --no-fallback   # never switch feeds
-uv run otd_collector.py inspect             # summary of the data collected so far
+uv run collector/otd_collector.py run                 # live dashboard
+uv run collector/otd_collector.py run --plain         # same steps as readable text (good for a log file: ... --plain > log.txt)
+uv run collector/otd_collector.py run --once          # one poll, then stop (a quick test of your keys)
+uv run collector/otd_collector.py run --demo          # fake feeds, no keys needed, saves to data_demo/ (includes a simulated outage)
+uv run collector/otd_collector.py run --interval 15   # seconds between polls (default 15, minimum 10)
+uv run collector/otd_collector.py run --save-raw      # also keep every untouched download in data/raw/
+uv run collector/otd_collector.py run --using-otd     # OTD as the main feed (Transport Stack becomes the fallback)
+uv run collector/otd_collector.py run --no-fallback   # never switch feeds
+uv run collector/otd_collector.py inspect             # summary of the data collected so far
 ```
 
 Dashboard keys: `p` pause or resume, `f` fetch now, `+` / `-` poll faster / slower, `e` explanations on/off, `q` quit. A line at the top shows which feed is in use.
@@ -280,7 +296,7 @@ Each poll calls only the active feed. After 2 problems in a row (error, rejected
 ### Collecting for hours
 
 - You do **not** need 24-hour collection. Sessions of 4-5 hours work. Cover the hours that matter (morning peak about 8-11, evening peak about 17-20, some off-peak and a weekend) and write down which hours your data covers.
-- On a Mac keep the laptop awake with `caffeinate`: `caffeinate -dims uv run otd_collector.py run --interval 15 --save-raw`. Plug in the charger and turn off sleep on other systems.
+- On a Mac keep the laptop awake with `caffeinate`: `caffeinate -dims uv run collector/otd_collector.py run --interval 15 --save-raw`. Plug in the charger and turn off sleep on other systems.
 - A session adds to the same day file. A new session never overwrites old data. Always start from the same project folder, otherwise a new empty `data/` is created.
 <!-- - The collector refuses to add rows to a file of today that has an older column layout. Rename the old `data/` folder and start again. -->
 - A download is about 0.4-0.5 MB: about 80-105 MB of internet per hour at 15-20 s polling. Saved data is small (about 13 MB per hour).
@@ -301,14 +317,14 @@ The feed only gives dots: "bus X was at this latitude and longitude at this time
 ### Commands
 
 ```bash
-uv run build_arrivals.py selftest                    # simulated buses with known truth: how accurate is the method?
-uv run build_arrivals.py run                         # only NEW or CHANGED days in data/clean/
-uv run build_arrivals.py run --date 2026-10-11       # one day
-uv run build_arrivals.py run --force                 # redo days that are already up to date
-uv run build_arrivals.py run --routes 2097,1957      # only these route_ids
-uv run build_arrivals.py run --no-shapes             # straight lines between stops instead of the real road line
-uv run build_arrivals.py run --no-trip-id            # do not use trip_id to cut runs (if it changes too often)
-uv run build_arrivals.py show --vehicle DL51EV2595   # one bus step by step: pings, progress along route, arrivals
+uv run eta/build_arrivals.py selftest                    # simulated buses with known truth: how accurate is the method?
+uv run eta/build_arrivals.py run                         # only NEW or CHANGED days in data/clean/
+uv run eta/build_arrivals.py run --date 2026-10-11       # one day
+uv run eta/build_arrivals.py run --force                 # redo days that are already up to date
+uv run eta/build_arrivals.py run --routes 2097,1957      # only these route_ids
+uv run eta/build_arrivals.py run --no-shapes             # straight lines between stops instead of the real road line
+uv run eta/build_arrivals.py run --no-trip-id            # do not use trip_id to cut runs (if it changes too often)
+uv run eta/build_arrivals.py show --vehicle DL51EV2595   # one bus step by step: pings, progress along route, arrivals
 ```
 
 The real road line from `shapes.txt` is used **by default**. If `shapes.txt` or a `shape_id` column is missing, the script says so and uses straight lines between stops.
@@ -372,13 +388,13 @@ The report shows the share of pings near their route line (and the distance brea
 Downloads the OTD and the Transport Stack feed and compares them. It has its own small reader for the GTFS-Realtime file, so it also finds fields that are **not** in the standard format.
 
 ```bash
-uv run compare_feeds.py                          # one snapshot of each feed
-uv run compare_feeds.py --polls 4 --interval 15  # also compare how often each feed changes
-uv run compare_feeds.py --offline feed_compare_out   # analyse the files saved by an earlier run (no keys needed)
-uv run compare_feeds.py --samples 5              # show more sample buses
+uv run tools/compare_feeds.py                          # one snapshot of each feed
+uv run tools/compare_feeds.py --polls 4 --interval 15  # also compare how often each feed changes
+uv run tools/compare_feeds.py --offline samples/feed_compare   # analyse the files saved by an earlier run (no keys needed)
+uv run tools/compare_feeds.py --samples 5              # show more sample buses
 ```
 
-What it shows: the download details, the file headers and entity types (vehicle positions, trip updates, alerts), freshness of the data, a table of every field in each feed (how often it is present, how often it is zero), extra fields outside the standard, the fields that matter for this project, whether the two feeds describe the same buses and whether their values agree, whether ids match your static GTFS, sample data, and a summary. Everything is saved in `feed_compare_out/report.txt` (keys are never written there) together with the two downloaded files.
+What it shows: the download details, the file headers and entity types (vehicle positions, trip updates, alerts), freshness of the data, a table of every field in each feed (how often it is present, how often it is zero), extra fields outside the standard, the fields that matter for this project, whether the two feeds describe the same buses and whether their values agree, whether ids match your static GTFS, sample data, and a summary. Everything is saved in `samples/feed_compare/report.txt` (keys are never written there) together with the two downloaded files.
 
 ---
 
@@ -452,7 +468,7 @@ Observations from the author's own samples (October 2026). They may change over 
   data_demo/
   data_old/
   gtfs/
-  feed_compare_out/
+  samples/feed_compare/
   .venv/
   __pycache__/
   gtfs/.bus_cache.pkl

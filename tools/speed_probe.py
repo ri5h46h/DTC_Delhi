@@ -8,9 +8,9 @@ This script looks at the saved pings (data/clean) from several sides and tests s
    [accuracy]  the number is bigger when the GPS position jitters more               (a GPS accuracy value?)
 It prints numbers and a short reading of them. It proves nothing by itself: it tells you where to look next.
 
-   python speed_probe.py                       all days in data/clean
-   python speed_probe.py --date 2026-10-25     one day
-   python speed_probe.py --buses 3             show the pings of 3 buses around a stop-and-go moment
+   python tools/speed_probe.py                       all days in data/clean
+   python tools/speed_probe.py --date 2026-10-25     one day
+   python tools/speed_probe.py --buses 3             show the pings of 3 buses around a stop-and-go moment
 """
 import argparse
 import warnings

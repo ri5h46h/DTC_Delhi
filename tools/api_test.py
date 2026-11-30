@@ -2,7 +2,7 @@ from google.transit import gtfs_realtime_pb2
 
 feed = gtfs_realtime_pb2.FeedMessage()
 
-with open("VehiclePositions.pb", "rb") as f:
+with open("samples/VehiclePositions.pb", "rb") as f:
     feed.ParseFromString(f.read())
 
 print("Feed version:", feed.header.gtfs_realtime_version)

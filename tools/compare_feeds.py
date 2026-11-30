@@ -16,10 +16,10 @@ and shows, in plain English:
 
 HOW TO RUN
    1. paste your two keys below (or set env vars OTD_API_KEY and TSTACK_API_KEY)
-   2. python compare_feeds.py                          one snapshot of each feed
-      python compare_feeds.py --polls 4 --interval 15  also compare how often each feed changes
-      python compare_feeds.py --offline feed_compare_out   analyse the files saved by an earlier run (no keys needed)
-Everything printed is also saved in  feed_compare_out/report.txt  (keys are never written there).
+   2. python tools/compare_feeds.py                          one snapshot of each feed
+      python tools/compare_feeds.py --polls 4 --interval 15  also compare how often each feed changes
+      python tools/compare_feeds.py --offline samples/feed_compare   analyse the files saved by an earlier run (no keys needed)
+Everything printed is also saved in  samples/feed_compare/report.txt  (keys are never written there).
 """
 import argparse, csv, json, math, os, struct, sys, time
 from collections import Counter
@@ -38,7 +38,7 @@ OTD_URL = "https://otd.delhi.gov.in/api/realtime/VehiclePositions.pb"
 TS_URL = "https://dts-backend.transportstack.in/api/dataset/otd/get-file"
 TS_PARAMS = {"agency": "delhi-buses", "category": "realtime_gtfs", "filename": "VehiclePositions.pb"}
 GTFS_DIR = "gtfs"
-OUT_DIR = "feed_compare_out"
+OUT_DIR = "samples/feed_compare"
 NAMES = {"A": "OTD", "B": "TStack"}
 LONG = {"A": "OTD Delhi", "B": "Delhi Transport Stack"}
 BOX = (28.20, 29.10, 76.60, 77.70)            # Delhi-NCR box used for a sanity check of positions

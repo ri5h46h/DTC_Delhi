@@ -14,13 +14,13 @@ Every poll goes through 5 visible steps:
    5 HEALTH    write one line about this poll to data/health/ (feed reliability record)
 
 Commands:
-   python otd_collector.py run                  live dashboard (keys: p pause, f fetch now, +/- speed, e explain, q quit)
-   python otd_collector.py run --plain          same steps printed as readable text (good for a server / log file)
-   python otd_collector.py run --save-raw       also keep every untouched download in data/raw/
-   python otd_collector.py run --using-otd      OTD as the main feed (Transport Stack becomes the fallback)
-   python otd_collector.py run --no-fallback    never switch feeds
-   python otd_collector.py run --demo           fake feeds, no API keys needed (shows the fallback too)
-   python otd_collector.py inspect              summary of the data collected so far
+   python collector/otd_collector.py run                  live dashboard (keys: p pause, f fetch now, +/- speed, e explain, q quit)
+   python collector/otd_collector.py run --plain          same steps printed as readable text (good for a server / log file)
+   python collector/otd_collector.py run --save-raw       also keep every untouched download in data/raw/
+   python collector/otd_collector.py run --using-otd      OTD as the main feed (Transport Stack becomes the fallback)
+   python collector/otd_collector.py run --no-fallback    never switch feeds
+   python collector/otd_collector.py run --demo           fake feeds, no API keys needed (shows the fallback too)
+   python collector/otd_collector.py inspect              summary of the data collected so far
 """
 import argparse, csv, curses, gzip, json, math, os, random, re, sys, threading, time
 from collections import Counter, deque
@@ -660,7 +660,7 @@ def inspect(data_dir):
     d = Path(data_dir)
     files = sorted((d / "clean").glob("*.csv.gz"))
     if not files:
-        print(f"No data in {d}/clean/ yet. Run:  python otd_collector.py run"); return
+        print(f"No data in {d}/clean/ yet. Run:  python collector/otd_collector.py run"); return
     print("=== COLLECTED DATA (times in IST) ===")
     str_cols = {c: str for c in ("vehicle_id", "route_id", "trip_id", "flag", "schedule", "source", "start_date", "start_time", "extra")}
     for f in files:

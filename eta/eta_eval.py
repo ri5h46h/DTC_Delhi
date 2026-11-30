@@ -14,8 +14,8 @@ Rules (all clipped to 2-14 m/s like the explorer):
    one typical speed     one speed for all routes, learned on the same earlier 60%
 The rules are tested only on the LAST 40% of the data in time, so the learned speeds never saw those cases.
 
-   python eta_eval.py                         all days in data/arrivals
-   python eta_eval.py --date 2026-10-30
+   python eta/eta_eval.py                         all days in data/arrivals
+   python eta/eta_eval.py --date 2026-10-30
 """
 import argparse
 from pathlib import Path
@@ -39,7 +39,7 @@ def load(folder, date):
         pg = pd.read_csv(f, dtype={"vehicle_id": str, "route_id": str})
         ar = pd.read_csv(str(f).replace("_pings", "_arrivals"), dtype={"vehicle_id": str, "route_id": str})
         if "stop_prog_m" not in ar:
-            raise SystemExit("The arrivals files have no stop_prog_m column. Run:  python build_arrivals.py run --force")
+            raise SystemExit("The arrivals files have no stop_prog_m column. Run:  python eta/build_arrivals.py run --force")
         pg["run_key"] = k * 10_000_000 + pg["run_id"]; ar["run_key"] = k * 10_000_000 + ar["run_id"]
         P.append(pg); A.append(ar)
     return pd.concat(P, ignore_index=True), pd.concat(A, ignore_index=True), files

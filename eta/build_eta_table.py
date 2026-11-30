@@ -6,11 +6,11 @@ It reads data/arrivals/*_arrivals.csv.gz (made by build_arrivals.py) and, for ev
 neighbouring stops, takes the MEDIAN time buses needed to get from the first stop to the next one. The tracker then
 adds these times up for the stops that are still ahead of a live bus (see README: "ETA from history").
 
-Run (next to your data/ folder, after build_arrivals.py):
-  python build_eta_table.py build                    all days in data/arrivals/
-  python build_eta_table.py build --days 2026-11-06,2026-11-07     only these days
-  python build_eta_table.py check                    honest test: learn on all days except the LAST one, then predict the last day
-  python build_eta_table.py selftest
+Run (from the project folder, after build_arrivals.py):
+  python eta/build_eta_table.py build                    all days in data/arrivals/
+  python eta/build_eta_table.py build --days 2026-11-06,2026-11-07     only these days
+  python eta/build_eta_table.py check                    honest test: learn on all days except the LAST one, then predict the last day
+  python eta/build_eta_table.py selftest
 
 Writes:  data/eta_table.csv.gz        route_id, from_stop, to_stop, n, median_s, p25_s, p75_s
          data/eta_table_info.json     typical speeds (fallback for stop pairs without data), days used, build time
@@ -89,7 +89,7 @@ def main():
     print(f"stop pairs with a typical time: {len(tab):,} on {info['routes']:,} route_ids | observations per pair: median {cnt.median():.0f}, 10+ in {100 * (cnt >= 10).mean():.0f}% of pairs")
     print(f"typical speed (fallback when a pair has no data): {info['v_global']:.1f} m/s = {info['v_global'] * 3.6:.0f} km/h overall, {len(info['v_route']):,} route_ids with their own value")
     print(f"saved {out} ({out.stat().st_size / 1e6:.1f} MB) and data/eta_table_info.json  ({time.time() - t0:.0f} s)")
-    print("Start the tracker with:  python delhi_bus_tui.py   (it finds data/eta_table.csv.gz by itself; --eta speed turns history off)")
+    print("Start the tracker with:  python explorer/delhi_bus_tui.py   (it finds data/eta_table.csv.gz by itself; --eta speed turns history off)")
 
 
 def check(arr, days):

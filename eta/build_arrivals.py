@@ -9,12 +9,12 @@ The feed only gives dots ("bus X was at lat/lon at time T"). This script finds W
   4 ARRIVALS  between two pings that are before / after a stop, interpolate the time the bus passed the stop
   5 SAVE      write data/arrivals/<date>_arrivals.csv.gz and <date>_runs.csv.gz, then print a quality report
 
-Commands (put this file next to otd_collector.py, so the default folders 'data' and 'gtfs' work):
-  python build_arrivals.py selftest                     simulated buses with known truth: shows how accurate the method is
-  python build_arrivals.py run                          process only NEW or CHANGED days found in data/clean/
-  python build_arrivals.py run --date 2026-10-11        one day;   --force  redo days that are up to date;   --routes 2097,1957  only these route_ids
-  python build_arrivals.py run --no-shapes              straight lines between stops instead of the real road shape (shapes.txt is the default now)
-  python build_arrivals.py show --vehicle DL1PC1234     step-by-step view of one bus (pings -> progress -> arrivals)
+Commands (run it from the project folder, so the default folders 'data' and 'gtfs' work):
+  python eta/build_arrivals.py selftest                     simulated buses with known truth: shows how accurate the method is
+  python eta/build_arrivals.py run                          process only NEW or CHANGED days found in data/clean/
+  python eta/build_arrivals.py run --date 2026-10-11        one day;   --force  redo days that are up to date;   --routes 2097,1957  only these route_ids
+  python eta/build_arrivals.py run --no-shapes              straight lines between stops instead of the real road shape (shapes.txt is the default now)
+  python eta/build_arrivals.py show --vehicle DL1PC1234     step-by-step view of one bus (pings -> progress -> arrivals)
 """
 import argparse, json, math, pickle, sys, tempfile, time
 from pathlib import Path

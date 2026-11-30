@@ -8,11 +8,11 @@ Delhi Live Bus Explorer - a terminal app in the spirit of the One Delhi app.
   * BUS detail: every field the OTD feed gives for a bus, plus derived values
   * FIELDS    : which fields the feed really fills (use these numbers in your report)
 
-Run:   python delhi_bus_tui.py            (live, needs API key + GTFS folder)
-       python delhi_bus_tui.py --demo     (fake buses, no key or files needed)
+Run:   python explorer/delhi_bus_tui.py            (live, needs API key + GTFS folder)
+       python explorer/delhi_bus_tui.py --demo     (fake buses, no key or files needed)
 Press ? inside the app for keys.
 """
-import argparse, curses, json, math, os, pickle, random, re, textwrap, threading, time
+import argparse, curses, json, math, os, pickle, random, re, sys, textwrap, threading, time
 from collections import Counter, defaultdict, deque
 from pathlib import Path
 
@@ -1511,9 +1511,10 @@ def load_ai(models_dir, gtfs_dir):
     """The AI ETA engine (live_eta.py + the files of train_eta_v2.py), or None with a clear note if something is missing. The explorer then works as before."""
     md = Path(models_dir)
     if not (md / "eta_v2_models.pkl").exists() or not (md / "eta_v2_tables.pkl").exists():
-        print(f"Note: AI ETA is off because {md}/eta_v2_models.pkl or eta_v2_tables.pkl was not found (make them with: uv run python train_eta_v2.py). Using history ETA.")
+        print(f"Note: AI ETA is off because {md}/eta_v2_models.pkl or eta_v2_tables.pkl was not found (make them with: uv run python eta/train_eta_v2.py). Using history ETA.")
         time.sleep(1.5); return None
     try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eta"))      # live_eta.py and the scripts it uses are in the eta/ folder
         import live_eta
         t0 = time.time()
         eng = live_eta.LiveETA.load(models_dir=str(md), gtfs_dir=gtfs_dir)
@@ -1559,7 +1560,7 @@ def main():
             print(f"ETA table loaded: {len(hist.seg):,} stop pairs on {len(hist.routes):,} route_ids" + (f", days {days[0]} .. {days[-1]}" if days else "") + f" (ETA method: {a.eta})")
             time.sleep(1.0)
         elif a.eta == "history":
-            print(f"Note: {a.eta_table} not found, so the ETA uses speed. Make it with:  python build_eta_table.py build")
+            print(f"Note: {a.eta_table} not found, so the ETA uses speed. Make it with:  python eta/build_eta_table.py build")
             time.sleep(1.5)
         fleet = Fleet(static, name, label, a.eta_speed, hist, a.eta)
         if not a.no_ai:

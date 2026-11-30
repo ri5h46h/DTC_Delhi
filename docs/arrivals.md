@@ -1,15 +1,15 @@
 # build_arrivals.py - from bus pings to stop arrival times
 
-Put `build_arrivals.py` in the same folder as `otd_collector.py` (so the folders `data/` and `gtfs/` are found).
+Run `eta/build_arrivals.py` from the project folder (so the folders `data/` and `gtfs/` are found).
 Needs only pandas and numpy (already installed for the collector).
 
 ## Run it
-    python build_arrivals.py selftest                  # 1. simulated buses with known truth: how accurate is the method?
-    python build_arrivals.py run                       # 2. only NEW or CHANGED days in data/clean/ (first run reads stop_times.txt: a few minutes, then cached)
-    python build_arrivals.py run --no-shapes           # straight lines between stops instead of the real road line (shapes.txt is the default now)
-    python build_arrivals.py run --date 2026-10-11 --force --routes 2097,1957
-    python build_arrivals.py show --vehicle DL51EV2595 # 3. one bus step by step: pings -> progress along route -> arrivals
-With `uv`: `uv run build_arrivals.py run`.
+    python eta/build_arrivals.py selftest                  # 1. simulated buses with known truth: how accurate is the method?
+    python eta/build_arrivals.py run                       # 2. only NEW or CHANGED days in data/clean/ (first run reads stop_times.txt: a few minutes, then cached)
+    python eta/build_arrivals.py run --no-shapes           # straight lines between stops instead of the real road line (shapes.txt is the default now)
+    python eta/build_arrivals.py run --date 2026-10-11 --force --routes 2097,1957
+    python eta/build_arrivals.py show --vehicle DL51EV2595 # 3. one bus step by step: pings -> progress along route -> arrivals
+With `uv`: `uv run eta/build_arrivals.py run`.
 
 ## What happens (5 steps, printed while it runs)
 1. LOAD     stop list of each route_id (longest trip in stop_times.txt), joined by straight lines between stops.

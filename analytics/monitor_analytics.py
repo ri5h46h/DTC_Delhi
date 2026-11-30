@@ -17,11 +17,11 @@ It reads data/arrivals/<date>_arrivals.csv.gz (all days, or one day) and answers
     8 SLOWEST SECTIONS    the stop pairs with the lowest speed
     9 STOPS & FLEET       busiest stops, and how many buses were active per hour
 
-Commands (run next to your data/ and gtfs/ folders):
-  python monitor_analytics.py selftest                   simulated service with known problems: checks that they are found
-  python monitor_analytics.py run                        all days found in data/arrivals/
-  python monitor_analytics.py run --date 2026-11-09      one day
-  python monitor_analytics.py run --plots                also save PNG charts (needs matplotlib)
+Commands (run from the project folder, next to data/ and gtfs/):
+  python analytics/monitor_analytics.py selftest                   simulated service with known problems: checks that they are found
+  python analytics/monitor_analytics.py run                        all days found in data/arrivals/
+  python analytics/monitor_analytics.py run --date 2026-11-09      one day
+  python analytics/monitor_analytics.py run --plots                also save PNG charts (needs matplotlib)
 Results are printed and saved as CSV files in data/analytics/.
 
 Honest limits (also say them in the report):

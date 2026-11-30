@@ -13,8 +13,8 @@ It checks, in this order:
   5. MODEL      (needs lightgbm and models/eta_v2_models.pkl) ETA error of the model with training inputs against the model with live inputs
   6. SPEED      how many pings per second the engine handles
 
-   python replay_eta.py --clean data/clean/2026-11-10.csv.gz --capture-every 6
-   python replay_eta.py --clean data/clean/2026-10-20.csv.gz --capture-every 1 --no-model       (features and arrivals only)
+   python eta/replay_eta.py --clean data/clean/2026-11-10.csv.gz --capture-every 6
+   python eta/replay_eta.py --clean data/clean/2026-10-20.csv.gz --capture-every 1 --no-model       (features and arrivals only)
 Keep live_eta.py, build_arrivals.py, train_eta.py and train_eta_v2.py in the same folder.
 """
 import argparse, time

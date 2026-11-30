@@ -137,7 +137,7 @@ class LiveSource:
             who = "Transport Stack (TSTACK_API_KEY)"
         latency = time.time() - t0
         if r.status_code in (401, 403):
-            raise FeedError(f"HTTP {r.status_code}: the {who} key was rejected. Check the key at the top of otd_collector.py.")
+            raise FeedError(f"HTTP {r.status_code}: the {who} key was rejected. Check the key in your .env file.")
         if r.status_code == 429:
             raise FeedError("HTTP 429: too many requests. Slow down (press - on the dashboard).")
         r.raise_for_status()
@@ -774,7 +774,7 @@ def main():
     else:
         keys = {"otd": OTD_API_KEY, "tstack": TSTACK_API_KEY}
         if not key_ok(keys[primary]):
-            raise SystemExit(f"Paste your {LABEL[primary]} API key into {'OTD_API_KEY' if primary == 'otd' else 'TSTACK_API_KEY'} at the top of otd_collector.py."
+            raise SystemExit(f"No {LABEL[primary]} API key found. Copy .env.example to .env and put your key in {'OTD_API_KEY' if primary == 'otd' else 'TSTACK_API_KEY'} (README, step 5)."
                              + ("" if a.using_otd else "  (To use OTD as the main feed instead, run with --using-otd.)"))
         sources = {primary: LiveSource(primary, keys[primary])}
         if not a.no_fallback:

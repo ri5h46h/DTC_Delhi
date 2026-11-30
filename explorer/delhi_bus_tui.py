@@ -546,7 +546,7 @@ class LiveSource:
             r = requests.get(TSTACK_URL, params=TSTACK_PARAMS, headers={"x-api-key": self.key}, timeout=20)
             who = "Transport Stack (TSTACK_API_KEY)"
         if r.status_code in (401, 403):
-            raise RuntimeError(f"HTTP {r.status_code}: the {who} key was rejected. Check the key at the top of delhi_bus_tui.py.")
+            raise RuntimeError(f"HTTP {r.status_code}: the {who} key was rejected. Check the key in your .env file.")
         if r.status_code == 429:
             raise RuntimeError("HTTP 429: too many requests. Increase --refresh.")
         r.raise_for_status()
@@ -1549,7 +1549,7 @@ def main():
     else:
         if not key_ok(keys[name]):
             var = "OTD_API_KEY" if a.using_otd else "TSTACK_API_KEY"
-            raise SystemExit(f"Paste your {LABEL[name]} API key into {var} at the top of delhi_bus_tui.py." + ("" if a.using_otd else "  (To use the OTD feed instead, run with --using-otd.)"))
+            raise SystemExit(f"No {LABEL[name]} API key found. Copy .env.example to .env and put your key in {var} (README, step 5)." + ("" if a.using_otd else "  (To use the OTD feed instead, run with --using-otd.)"))
         other = "tstack" if a.using_otd else "otd"
         use_fb = (not a.no_fallback) and key_ok(keys[other])
         static = load_static(a.gtfs)

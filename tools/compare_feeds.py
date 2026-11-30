@@ -314,7 +314,7 @@ def main():
         todo = {"A": keyA, "B": keyB}
         for w, k in todo.items():
             if k.startswith("PASTE_"):
-                p(f"  {LONG[w]}: key not set (paste it at the top of this file or set the env variable). This feed is skipped.")
+                p(f"  {LONG[w]}: key not set (put it in your .env file). This feed is skipped.")
         for n in range(a.polls):
             if n:
                 time.sleep(a.interval)
@@ -356,7 +356,7 @@ def main():
     except ImportError:
         pass
     if not parsed:
-        p(); say("Nothing to compare. Paste at least one key at the top of the file (or use --offline).")
+        p(); say("Nothing to compare. Put at least one key in your .env file (or use --offline).")
         return finish(out, keys)
     now = time.time()
 

@@ -120,39 +120,60 @@ def angdiff(a, b):
 
 # ============================ STATIC GTFS ============================
 class Pattern:
-    """One ordered list of stops for a route and direction (the longest trip we found)."""
-    def __init__(self, route_id, direction, headsign, stop_ids, stops):
+    """One ordered list of stops for a route and direction (the longest trip we found), and the line the bus follows.
+    The line is the real road shape from shapes.txt (geometry "shape") or straight lines between the stops (geometry "stops", the fallback).
+    Progress = metres along that line.  cum[k] = progress of stop k, seglen[k] = metres from stop k to stop k+1, total = length of the line."""
+    def __init__(self, route_id, direction, headsign, stop_ids, stops, line=None, stop_prog=None):
         pts = [(s,) + tuple(stops[s]) for s in stop_ids if s in stops]
         self.route_id, self.direction, self.headsign = route_id, str(direction), headsign
         self.stop_ids = [p[0] for p in pts]
         self.names = [p[1] for p in pts]
-        self.lat = np.array([p[2] for p in pts], float)
+        self.lat = np.array([p[2] for p in pts], float)                 # the stops
         self.lon = np.array([p[3] for p in pts], float)
         self.ok = len(pts) >= 2
+        self.geometry = "stops"
         if self.ok:
             self.lat0, self.lon0 = float(self.lat.mean()), float(self.lon.mean())
             self.kx = 111320.0 * math.cos(math.radians(self.lat0))
-            self.x = (self.lon - self.lon0) * self.kx
-            self.y = (self.lat - self.lat0) * 110540.0
-            self.seglen = np.hypot(np.diff(self.x), np.diff(self.y))
-            self.cum = np.concatenate([[0.0], np.cumsum(self.seglen)])
-            self.total = float(self.cum[-1])
+            if line is not None and stop_prog is not None and len(line[0]) >= 2 and len(stop_prog) == len(pts):
+                self.llat, self.llon = np.asarray(line[0], float), np.asarray(line[1], float)       # the road line
+                self.cum = np.maximum.accumulate(np.asarray(stop_prog, float))
+                self.geometry = "shape"
+            else:
+                self.llat, self.llon = self.lat, self.lon
+            self.lx = (self.llon - self.lon0) * self.kx
+            self.ly = (self.llat - self.lat0) * 110540.0
+            self.lseg = np.hypot(np.diff(self.lx), np.diff(self.ly))
+            self.lcum = np.concatenate([[0.0], np.cumsum(self.lseg)])
+            self.total = float(self.lcum[-1])
+            if self.geometry == "stops":
+                self.cum = self.lcum.copy()
+            self.seglen = np.diff(self.cum)
 
     def project(self, lat, lon):
         """Return (distance to line in m, progress along line in m, local heading in degrees)."""
         px, py = (lon - self.lon0) * self.kx, (lat - self.lat0) * 110540.0
-        ax, ay, bx, by = self.x[:-1], self.y[:-1], self.x[1:], self.y[1:]
+        ax, ay, bx, by = self.lx[:-1], self.ly[:-1], self.lx[1:], self.ly[1:]
         dx, dy = bx - ax, by - ay
         l2 = dx * dx + dy * dy
         t = np.clip(((px - ax) * dx + (py - ay) * dy) / np.where(l2 == 0, 1, l2), 0, 1)
         d = np.hypot(px - (ax + t * dx), py - (ay + t * dy))
         i = int(np.argmin(d))
         heading = (math.degrees(math.atan2(dx[i], dy[i])) + 360) % 360
-        return float(d[i]), float(self.cum[i] + t[i] * self.seglen[i]), heading
+        return float(d[i]), float(self.lcum[i] + t[i] * self.lseg[i]), heading
+
+    def point_at(self, s):
+        """(lat, lon, heading) of the point s metres along the line (used by the demo)."""
+        k = max(0, min(int(np.searchsorted(self.lcum, s)) - 1, len(self.lseg) - 1))
+        t = (s - self.lcum[k]) / max(self.lseg[k], 1e-6)
+        t = min(max(t, 0.0), 1.0)
+        lat = self.llat[k] + (self.llat[k + 1] - self.llat[k]) * t
+        lon = self.llon[k] + (self.llon[k + 1] - self.llon[k]) * t
+        return float(lat), float(lon), (math.degrees(math.atan2(self.lx[k + 1] - self.lx[k], self.ly[k + 1] - self.ly[k])) + 360) % 360
 
 
 class Static:
-    def __init__(self, stops, routes, trip_info, raw_patterns):
+    def __init__(self, stops, routes, trip_info, raw_patterns, shapes=None, use_shapes=True):
         self.stops = stops                                   # stop_id -> (name, lat, lon)
         self.routes = routes                                 # route_id -> short name
         self.short_to_id = {}
@@ -161,12 +182,18 @@ class Static:
         self.trip_info = trip_info                           # trip_id -> (route_id, direction)
         self.patterns = defaultdict(list)
         self.stop_routes = defaultdict(list)                 # stop_id -> [(pattern, index)]
-        for rid, dr, hs, sids in raw_patterns:
-            p = Pattern(rid, dr, hs, sids, stops)
+        shapes = shapes or {}
+        for rid, dr, hs, sids, *extra in raw_patterns:
+            line = sp = None
+            if use_shapes and extra and extra[0] in shapes:
+                line, sp = shapes[extra[0]], extra[1]
+            p = Pattern(rid, dr, hs, sids, stops, line, sp)
             if p.ok:
                 self.patterns[rid].append(p)
                 for k, sid in enumerate(p.stop_ids):
                     self.stop_routes[sid].append((p, k))
+        self.n_shape = sum(1 for ps in self.patterns.values() for p in ps if p.geometry == "shape")
+        self.n_patterns = sum(len(ps) for ps in self.patterns.values())
         self.stop_ids = list(stops)
         self.stop_lat = np.array([stops[s][1] for s in self.stop_ids], float)
         self.stop_lon = np.array([stops[s][2] for s in self.stop_ids], float)
@@ -199,19 +226,27 @@ class Static:
         return hits[:n]
 
 
-def load_static(folder):
+CACHE_VERSION = 2                          # 2 = route lines from shapes.txt are in the cache
+
+
+def eta_folder():
+    """The eta/ folder (build_arrivals.py, live_eta.py ...), next to explorer/."""
+    return str(Path(__file__).resolve().parent.parent / "eta")
+
+
+def load_static(folder, use_shapes=True):
     folder = Path(folder)
     need = ["routes.txt", "trips.txt", "stops.txt", "stop_times.txt"]
     for f in need:
         if not (folder / f).exists():
             raise SystemExit(f"Missing {folder / f}. Put your GTFS .txt files in the '{folder}' folder (GTFS_DIR in the script).")
-    sig = [(f, (folder / f).stat().st_mtime, (folder / f).stat().st_size) for f in need]
+    sig = [(f, (folder / f).stat().st_mtime, (folder / f).stat().st_size) for f in need + (["shapes.txt"] if (folder / "shapes.txt").exists() else [])]
     cache = folder / ".bus_cache.pkl"
     if cache.exists():
         try:
             d = pickle.load(open(cache, "rb"))
-            if d["sig"] == sig:
-                return Static(d["stops"], d["routes"], d["trip_info"], d["raw_patterns"])
+            if d["sig"] == sig and d.get("ver") == CACHE_VERSION:
+                return Static(d["stops"], d["routes"], d["trip_info"], d["raw_patterns"], d.get("shapes"), use_shapes)
         except Exception:
             pass
     print("First run: indexing GTFS (can take a few minutes for stop_times.txt)...")
@@ -252,8 +287,54 @@ def load_static(folder):
             hs = stops.get(sids[-1], ("?",))[0] if sids else "?"
         raw.append((r.route_id, r.dirkey, hs, sids))
     trip_info = {t: (r, d) for t, r, d in zip(trips["trip_id"], trips["route_id"], trips["dirkey"])}
-    pickle.dump({"sig": sig, "stops": stops, "routes": routes, "trip_info": trip_info, "raw_patterns": raw}, open(cache, "wb"))
-    return Static(stops, routes, trip_info, raw)
+    shapes, raw = road_shapes(folder, trips, rep, stops, raw)
+    pickle.dump({"ver": CACHE_VERSION, "sig": sig, "stops": stops, "routes": routes, "trip_info": trip_info, "raw_patterns": raw, "shapes": shapes}, open(cache, "wb"))
+    return Static(stops, routes, trip_info, raw, shapes, use_shapes)
+
+
+def road_shapes(folder, trips, rep, stops, raw):
+    """Read the road line (shapes.txt) of every pattern and work out the progress of each stop on it.
+    Uses Pattern of eta/build_arrivals.py, so the explorer and the ETA scripts measure 'metres along the route' in the same way.
+    A pattern without a shape stays on straight lines between stops. Returns (shapes {shape_id: (lat, lon)}, raw patterns with shape_id and stop progress)."""
+    if not (folder / "shapes.txt").exists() or "shape_id" not in trips:
+        print("      Note: no shapes.txt (or no shape_id in trips.txt): the route lines are straight lines between the stops.")
+        return {}, raw
+    try:
+        if eta_folder() not in sys.path:
+            sys.path.insert(0, eta_folder())
+        import build_arrivals as ba
+    except Exception as e:
+        print(f"      Note: could not load eta/build_arrivals.py ({type(e).__name__}: {e}): the route lines are straight lines between the stops.")
+        return {}, raw
+    print("      reading shapes.txt (road lines) ...")
+    ids = dict(zip(rep["trip_id"], rep["shape_id"]))
+    want, parts = set(rep["shape_id"].dropna()), []
+    for ch in pd.read_csv(folder / "shapes.txt", usecols=["shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"], dtype=str, chunksize=1_000_000):
+        parts.append(ch[ch["shape_id"].isin(want)])
+    sh = pd.concat(parts)
+    for c in ("shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"):
+        sh[c] = pd.to_numeric(sh[c], errors="coerce")
+    sh = sh.dropna().sort_values(["shape_id", "shape_pt_sequence"])
+    full = {k: (g["shape_pt_lat"].values, g["shape_pt_lon"].values) for k, g in sh.groupby("shape_id")}
+    shapes, out, n_ok = {}, [], 0
+    for (rid, dr, hs, sids), r in zip(raw, rep.itertuples()):
+        sid = ids.get(r.trip_id)
+        item = (rid, dr, hs, sids)
+        if sid in full and len(full[sid][0]) >= 2:
+            bp = ba.Pattern(rid, "", sids, stops, full[sid])
+            ok = bp.ok and bp.geometry == "shape"
+            if ok:                                   # safety check: a stop hop much longer than the straight line means the stop landed on the wrong part of the shape
+                sp = np.maximum.accumulate(np.asarray(bp.stop_prog, float))
+                la, lo = np.array([stops[s][1] for s in bp.stop_ids], float), np.array([stops[s][2] for s in bp.stop_ids], float)
+                st = np.hypot(np.diff(lo) * 111320.0 * math.cos(math.radians(la.mean())), np.diff(la) * 110540.0)
+                ok = bool(np.all(np.diff(sp) <= 3 * st + 500)) and sp[-1] - sp[0] <= 1.8 * st.sum() + 500
+            if ok:
+                shapes.setdefault(sid, (full[sid][0].astype("float32"), full[sid][1].astype("float32")))
+                item = (rid, dr, hs, sids, sid, np.asarray(bp.stop_prog, float))
+                n_ok += 1
+        out.append(item)
+    print(f"      road line found for {n_ok} of {len(raw)} route patterns; the rest use straight lines between stops")
+    return shapes, out
 
 
 # ============================ LIVE FLEET ============================
@@ -657,17 +738,15 @@ class DemoSource:
         for s in self.state:
             p = s["pat"]
             s["pos"] = (s["pos"] + s["v"] * max(dt, 15)) % p.total
-            k = int(np.searchsorted(p.cum, s["pos"]) - 1); k = max(0, min(k, len(p.seglen) - 1))
-            t = (s["pos"] - p.cum[k]) / max(p.seglen[k], 1)
-            lat = p.lat[k] + (p.lat[k + 1] - p.lat[k]) * t + random.uniform(-1, 1) * 1e-4
-            lon = p.lon[k] + (p.lon[k + 1] - p.lon[k]) * t + random.uniform(-1, 1) * 1e-4
+            lat0, lon0, hd = p.point_at(s["pos"])
+            lat, lon = lat0 + random.uniform(-1, 1) * 1e-4, lon0 + random.uniform(-1, 1) * 1e-4
             row = {"entity_id": s["id"], "vehicle.id": s["id"], "position.latitude": lat, "position.longitude": lon,
                    "position.speed": (s["v"] * random.uniform(0.8, 1.2) if self.with_speed else 0.0), "timestamp": str(int(now - random.randint(0, 20))),
                    "trip.route_id": p.route_id}
             if s["trip"]:
                 row["trip.trip_id"] = f"T{p.route_id[1:]}_{p.direction}_{s['j'] % 4}"
             else:
-                row["position.bearing"] = (math.degrees(math.atan2(p.x[k + 1] - p.x[k], p.y[k + 1] - p.y[k])) + 360) % 360
+                row["position.bearing"] = hd
             rows.append(row)
         return rows, int(now)
 
@@ -1113,11 +1192,11 @@ class App:
         # route overlay
         if self.route:
             for p in self.static.patterns.get(self.route, []):
-                for i in range(len(p.seglen)):
-                    n = max(1, min(300, int(p.seglen[i] / max(mpc * 0.7, 1))))
+                for i in range(len(p.lseg)):
+                    n = max(1, min(300, int(p.lseg[i] / max(mpc * 0.7, 1))))
                     for j in range(n + 1):
                         t = j / n
-                        r, c = self.tocell(p.lat[i] + (p.lat[i + 1] - p.lat[i]) * t, p.lon[i] + (p.lon[i + 1] - p.lon[i]) * t, W, mh)
+                        r, c = self.tocell(p.llat[i] + (p.llat[i + 1] - p.llat[i]) * t, p.llon[i] + (p.llon[i + 1] - p.llon[i]) * t, W, mh)
                         if 1 <= r <= mh and 0 <= c < W: scr.put(r, c, ".", "dim")
                 for la, lo in zip(p.lat, p.lon):
                     r, c = self.tocell(la, lo, W, mh)
@@ -1514,7 +1593,8 @@ def load_ai(models_dir, gtfs_dir):
         print(f"Note: AI ETA is off because {md}/eta_v2_models.pkl or eta_v2_tables.pkl was not found (make them with: uv run python eta/train_eta_v2.py). Using history ETA.")
         time.sleep(1.5); return None
     try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eta"))      # live_eta.py and the scripts it uses are in the eta/ folder
+        if eta_folder() not in sys.path:
+            sys.path.insert(0, eta_folder())                                         # live_eta.py and the scripts it uses are in the eta/ folder
         import live_eta
         t0 = time.time()
         eng = live_eta.LiveETA.load(models_dir=str(md), gtfs_dir=gtfs_dir)
@@ -1534,6 +1614,7 @@ def main():
     ap.add_argument("--eta", choices=["history", "speed"], default="history", help="ETA method: history = typical past travel times (default, needs the table), speed = distance / speed")
     ap.add_argument("--eta-table", default=ETA_TABLE, help="table made by build_eta_table.py")
     ap.add_argument("--eta-speed", choices=["reported", "calculated"], default="reported", help="which speed the ETA uses (default: reported, calculated when the feed has none)")
+    ap.add_argument("--no-shapes", action="store_true", help="draw routes and measure distances along straight lines between stops (old behaviour) instead of the road shape from shapes.txt")
     ap.add_argument("--no-ai", action="store_true", help="do not use the AI ETA (history / speed ETA only). Default: AI ETA is on when the models folder exists")
     ap.add_argument("--models", default=MODELS_DIR, help="folder with the AI ETA files made by train_eta_v2.py")
     ap.add_argument("--gtfs", default=GTFS_DIR)
@@ -1552,7 +1633,7 @@ def main():
             raise SystemExit(f"No {LABEL[name]} API key found. Copy .env.example to .env and put your key in {var} (README, step 5)." + ("" if a.using_otd else "  (To use the OTD feed instead, run with --using-otd.)"))
         other = "tstack" if a.using_otd else "otd"
         use_fb = (not a.no_fallback) and key_ok(keys[other])
-        static = load_static(a.gtfs)
+        static = load_static(a.gtfs, use_shapes=not a.no_shapes)
         hist = None
         if Path(a.eta_table).exists():
             hist = HistTable.load(a.eta_table)

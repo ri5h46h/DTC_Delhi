@@ -184,6 +184,7 @@ uv run explorer/delhi_bus_tui.py --using-otd              # OTD as the main feed
 uv run explorer/delhi_bus_tui.py --eta speed              # old ETA: distance / speed (default: history ETA)
 uv run explorer/delhi_bus_tui.py --eta-speed calculated   # the speed ETA uses the calculated speed (default: reported speed)
 uv run explorer/delhi_bus_tui.py --no-ai                  # no AI ETA (default: on when the models/ folder has the model files)
+uv run explorer/delhi_bus_tui.py --no-shapes              # straight lines between stops instead of the road shape
 uv run explorer/delhi_bus_tui.py --models models          # folder with the AI files made by train_eta_v2.py
 uv run explorer/delhi_bus_tui.py --eta-table data/eta_table.csv.gz   # table made by build_eta_table.py
 uv run explorer/delhi_bus_tui.py --no-fallback            # never switch to the other feed
@@ -246,7 +247,7 @@ uv run explorer/delhi_bus_tui.py --refresh 15             # seconds between feed
 - **Warm-up of the AI ETA.** After you start the explorer the header shows `warming up (x/100 events)`. The AI starts when 100 stop-to-stop events were seen in the last 10 minutes (usually in a few minutes). Until then the history ETA is shown. The count keeps moving while the app runs.
 - **Which ETA do I see?** The `ETA USES` column says it (`AI`, `history`, `hist*` or `speed`). The `ETA` column is the main one and the `OTHER` column is the other method for the same bus. The AI ETA is shown for a bus's next 6 stops, further stops show the history ETA.
 - **Dwell.** `DWELL_S = 12` at the top of the explorer file is a guess of seconds lost at each stop (speed ETA only). DTC and DIMTS buses stop only when someone boards or gets off, so this can overestimate. Set `DWELL_S = 0` to see the effect.
-- **Route line.** The explorer uses straight lines between stops for distances; on curved roads the real road distance is a bit longer. (The AI engine uses the real road shape from `shapes.txt`, like `build_arrivals.py`.)
+- **Route line.** The explorer follows the real road line from `shapes.txt` (the same line the AI engine uses). The route drawn with key `r` bends with the road, and distances and progress are measured along the road. The first start after this change rebuilds the cache once (about 10 s to a few minutes). If a route has no usable shape, that route falls back to straight lines between its stops; the other routes are not affected. `--no-shapes` brings back straight lines for everything.
 - **Empty feed answers.** The server sometimes sends an empty file. The app then keeps the last good data and shows a warning, instead of clearing the map.
 
 All ETAs will differ from the One Delhi app, which uses its own method. See [Tool 5](#tool-5-eta-prediction-folder-eta) for how good each ETA was on the test days.

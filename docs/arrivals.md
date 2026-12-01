@@ -12,7 +12,7 @@ Needs only pandas and numpy (already installed for the collector).
 With `uv`: `uv run eta/build_arrivals.py run`.
 
 ## What happens (5 steps, printed while it runs)
-1. LOAD     stop list of each route_id (longest trip in stop_times.txt), joined by straight lines between stops.
+1. LOAD     stop list of each route_id (longest trip in stop_times.txt), joined by the road line from shapes.txt (straight lines between stops if --no-shapes or no shape).
 2. MATCH    for each ping: distance to its route line and progress (metres along the route). Pings the collector flagged as GPS jumps are skipped.
 3. RUNS     pings are cut into trips per (bus, route_id, trip_id). New run if no ping for 300 s or progress falls back by more than 250 m.
             A trip that mostly moves BACKWARDS along its route_id is marked direction_ok = False and not used.
@@ -36,7 +36,7 @@ runs: run_id, vehicle_id, route_id, trip_id, off_route_share, t_start, t_end, n_
 --on-route 100 (metres from route line)   --max-gap 120 (drop arrivals whose two pings are further apart)   --run-gap 300
 
 ## Limits to remember (put them in the report)
-* Route line = straight lines between consecutive stops, not the real road (`shapes.txt` is not used yet). Fine for timing, rough for metres.
+* Route line = the real road from `shapes.txt` by default; straight lines between stops with `--no-shapes` or when a route has no shape.
 * Only the longest trip pattern of each route_id is used. Buses on shorter variants only get arrivals for stops that are in that pattern.
 * "Arrival" = the moment the bus reaches the stop position. It is not door-opening time. If a bus waits at the stop, the interpolated time falls somewhere inside the ping gap, so error is at most the gap.
 * Self-test uses simulated buses (GPS noise 6 m, pings every 10-30 s). Real accuracy must be checked on real data: use `show` and compare a few arrivals with what you saw.

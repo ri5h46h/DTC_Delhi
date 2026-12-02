@@ -110,6 +110,13 @@ def stops_near(lat: float = Query(..., ge=AREA[0], le=AREA[1]), lon: float = Que
     return dash().stops_near(lat, lon, n, max_m)
 
 
+@app.get("/stops/in", summary="Stops inside a map window (the page uses it when zoomed in)")
+def stops_in(south: float = Query(..., ge=AREA[0], le=AREA[1]), north: float = Query(..., ge=AREA[0], le=AREA[1]),
+             west: float = Query(..., ge=AREA[2], le=AREA[3]), east: float = Query(..., ge=AREA[2], le=AREA[3]),
+             limit: int = Query(1500, ge=1, le=3000)):
+    return dash().stops_in(south, west, north, east, limit)
+
+
 @app.get("/route/pattern", summary="Road line and stops of one route direction (for the map)")
 def route_pattern(pattern: str = Query(..., description="'<route_id>|<direction>', given in every bus row of /live/stop")):
     return _ask(dash().route_pattern, pattern)

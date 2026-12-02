@@ -167,6 +167,22 @@ class Dash:
                 out.append({**self._stop_info(sid), "distance_m": int(d[i])})
         return out
 
+    def stops_in(self, south, west, north, east, limit=1500):
+        """Stops inside a map window (only stops that at least one route uses), nearest to the centre first.
+        The page asks for this only when zoomed in, so the map is not covered with stops."""
+        st = self.static
+        m = (st.stop_lat >= south) & (st.stop_lat <= north) & (st.stop_lon >= west) & (st.stop_lon <= east)
+        idx = np.where(m)[0]
+        idx = [int(i) for i in idx if st.stop_routes.get(st.stop_ids[int(i)])]
+        total = len(idx)
+        if total > limit:
+            cl, co = (south + north) / 2, (west + east) / 2
+            idx.sort(key=lambda i: (st.stop_lat[i] - cl) ** 2 + (st.stop_lon[i] - co) ** 2)
+            idx = idx[:limit]
+        return {"n_in_window": total, "truncated": total > limit,
+                "stops": [{"stop_id": st.stop_ids[i], "name": st.stops[st.stop_ids[i]][0], "lat": round(float(st.stop_lat[i]), 6),
+                           "lon": round(float(st.stop_lon[i]), 6), "routes": len(st.stop_routes.get(st.stop_ids[i], []))} for i in idx]}
+
     # ------------------------------------------------------------ the stop board
     def stop_board(self, stop_id, max_buses=8, route=None, pattern=None):
         """Buses coming to one stop, soonest first.

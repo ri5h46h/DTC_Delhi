@@ -776,6 +776,44 @@ let curBus = null;            // vehicle key of the selected bus
 let busesTimer = null, busesSeq = 0, lastAll = null, lastRoute = null, lastBus = null, fitNext = false;
 const patCache = new Map();
 
+// ---- bus stops on the map: only when zoomed in (street level), small grey rings under the buses; hover = name, click = stop board
+const STOP_ZOOM = 15;
+const stopMgr = {
+  m: new Map(), key: "", seq: 0, timer: 0,
+  clear() { for (const mk of this.m.values()) allLayer.removeLayer(mk); this.m.clear(); this.key = ""; },
+  want(zoom) { return $("#pane-buses").classList.contains("active") && !curRoute && !curBus && zoom >= STOP_ZOOM; },
+  async sync(force, view) {                               // view = {zoom, s, n, w, e}: only for tests; normally the map's own view
+    let v = view;
+    if (!v) { const b = map.getBounds(); v = { zoom: map.getZoom(), s: b.getSouth(), n: b.getNorth(), w: b.getWest(), e: b.getEast() }; }
+    if (!this.want(v.zoom)) { this.clear(); return; }
+    const q = `south=${v.s.toFixed(4)}&north=${v.n.toFixed(4)}&west=${v.w.toFixed(4)}&east=${v.e.toFixed(4)}`;
+    if (!force && q === this.key) return;
+    const mine = ++this.seq;
+    let d;
+    try { d = await getJSON("/stops/in?limit=1500&" + q); } catch (e) { return; }
+    if (mine !== this.seq || !this.want(v.zoom)) return;
+    this.key = q;
+    const seen = new Set();
+    for (const s of d.stops) {
+      seen.add(s.stop_id);
+      if (this.m.has(s.stop_id)) continue;
+      const mk = L.circleMarker([s.lat, s.lon], { renderer: canvasR, pane: "dots", radius: 3.5, color: "#6b746f", weight: 1.5, fillColor: "#fff", fillOpacity: 1 })
+        .bindTooltip(`${s.name} · ${s.routes} route${s.routes === 1 ? "" : "s"} · click for arrivals`, { direction: "top", offset: [0, -4] });
+      mk.on("click", () => openStopBoard(s));
+      mk.addTo(allLayer); mk.bringToBack();                 // under the bus dots
+      this.m.set(s.stop_id, mk);
+    }
+    for (const [id, mk] of this.m) if (!seen.has(id)) { allLayer.removeLayer(mk); this.m.delete(id); }
+  },
+  later() { clearTimeout(this.timer); this.timer = setTimeout(() => this.sync(false), 250); },
+};
+map.on("moveend", () => stopMgr.later());
+function openStopBoard(s) {
+  boardStop = { stop_id: s.stop_id, name: s.name, lat: s.lat, lon: s.lon, routes: s.routes };
+  $("#bstop").value = `${s.name} [${s.stop_id}]`;
+  showTab("board");
+}
+
 const fmtMin = (m) => (m === null || m === undefined ? "–" : m < 0.5 ? "due" : `${Math.round(m)} min`);
 const fmtRange = (r) => (r ? (r[1] < 60 ? "<1" : `${Math.round(r[0] / 60)}–${Math.round(r[1] / 60)}`) : "");
 const SRC = { model: "AI", history: "history", history_partial: "history (part)", speed: "speed guess" };
@@ -865,6 +903,7 @@ async function refreshBuses() {
     if (fitNext) { map.setView([bd.lat, bd.lon], Math.max(map.getZoom(), 14)); fitNext = false; }
   } else if (fitNext && bounds.length) { map.fitBounds(bounds, { padding: [30, 30] }); fitNext = false; }
 
+  stopMgr.sync(true);
   // ---- side pane
   box.replaceChildren(...(bd ? busPanel(bd, rd) : rd ? routePanel(rd) : overviewPanel(all)));
 }
@@ -876,7 +915,7 @@ function overviewPanel(all) {
   const top = [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 14);
   return [
     h("div", { class: "rt-head" }, h("span", { class: "t num" }, `${all.n_buses.toLocaleString()} buses on the map`)),
-    h("p", { class: "hint", style: "margin-top:0" }, "Click a bus to see its details, or type a route above to see only that route with its line and stops."
+    h("p", { class: "hint", style: "margin-top:0" }, "Click a bus to see its details, or type a route above to see only that route with its line and stops. Zoom in to street level to see bus stops; click a stop for its arrivals."
       + (all.n_unresolved ? ` ${all.n_unresolved} bus${all.n_unresolved === 1 ? "" : "es"} (orange) cannot be matched to a route.` : "")),
     top.length ? h("div", { class: "hint" }, "Routes with most buses:") : null,
     h("div", { class: "rchips" }, top.map(([r, n]) => h("button", { onclick: () => selectRoute({ route_id: r, route: r }) }, `${r} (${n})`))),
@@ -964,6 +1003,7 @@ function showTab(name) {
   drawLayer.clearLayers();
   busMgr.clear();
   allMgr.clear();
+  stopMgr.clear();
   if (name === "buses") {
     setPick(null);
     busesTimer = setInterval(refreshBuses, 15000);

@@ -187,4 +187,13 @@ check(d.search_buses("zzzz9") == [] and d.search_buses("  -- ") == [], "search_b
 check(len(d.search_buses("1", limit=3)) <= 3, "search_buses: limit")
 check({"vehicle", "route", "lat", "lon", "ping_age_s", "stale", "matched"} <= set(hits[0]), "search_buses: row fields")
 
+# ---- stops in a map window (the stop dots when zoomed in)
+_s = d.stops_near(28.61, 77.20, 1)[0]
+w = d.stops_in(_s["lat"] - 0.002, _s["lon"] - 0.002, _s["lat"] + 0.002, _s["lon"] + 0.002)
+check(any(x["stop_id"] == _s["stop_id"] for x in w["stops"]) and not w["truncated"], f"stops_in: window around a stop contains it ({len(w['stops'])} stops)")
+check(all(_s["lat"] - 0.002 <= x["lat"] <= _s["lat"] + 0.002 for x in w["stops"]), "stops_in: only stops inside the window")
+big = d.stops_in(28.0, 76.5, 29.0, 78.0, limit=5)
+check(len(big["stops"]) == 5 and big["truncated"] and big["n_in_window"] > 5, "stops_in: limit keeps 5 and says truncated")
+check(d.stops_in(10.0, 10.0, 10.1, 10.1)["stops"] == [], "stops_in: empty window gives []")
+
 print(f"\nAll {ok} checks passed.")

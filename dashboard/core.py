@@ -13,6 +13,7 @@ No lateness against the timetable is computed anywhere: trip ids do not link rel
 """
 import sys
 import threading
+import re
 import time
 from collections import Counter
 from pathlib import Path
@@ -257,6 +258,25 @@ class Dash:
             pats = st.patterns.get(rid, [])
             out.append({"route_id": rid, "route": st.label(rid), "buses": len(self.fleet.by_route.get(rid, [])),
                         "directions": [{"pattern": f"{p.route_id}|{p.direction}", "headsign": p.headsign, "stops": len(p.stop_ids)} for p in pats]})
+        return out
+
+    def search_buses(self, q, limit=10):
+        """Find buses by number plate: the whole plate or just its last digits. Spaces, dashes and capitals do not matter
+        (the same as the 'v' key of the terminal explorer). Exact match first, then plates that end with it, then that contain it."""
+        norm = lambda t: re.sub(r"[^A-Z0-9]", "", str(t).upper())
+        qn = norm(q)
+        if not qn:
+            return []
+        exact, ends, inside = [], [], []
+        for b in list(self.fleet.buses.values()):
+            kn = norm(b.key)
+            (exact if kn == qn else ends if kn.endswith(qn) else inside if qn in kn else []).append(b)
+        out = []
+        for b in (exact + sorted(ends, key=lambda x: x.key) + sorted(inside, key=lambda x: x.key))[:limit]:
+            age = self.fleet.age(b)
+            out.append({"vehicle": b.key, "route": self.static.label(b.route_id) if b.route_id else None, "route_id": b.route_id,
+                        "matched": bool(b.route_id), "lat": round(b.lat, 5), "lon": round(b.lon, 5),
+                        "ping_age_s": _r(age), "stale": age > STALE_S})
         return out
 
     def all_buses(self, route=None):

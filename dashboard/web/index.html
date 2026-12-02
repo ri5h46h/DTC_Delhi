@@ -206,6 +206,8 @@
     <section id="pane-buses" class="pane active">
       <label class="f" for="bsearch">Route</label>
       <div class="ac"><input id="bsearch" type="text" autocomplete="off" spellcheck="false" placeholder="Route number, e.g. 764UP"><div class="ac-list" hidden></div></div>
+      <label class="f" for="vsearch">Bus number</label>
+      <div class="ac"><input id="vsearch" type="text" autocomplete="off" spellcheck="false" placeholder="Number plate or its last digits, e.g. 1042"><div class="ac-list" hidden></div></div>
       <div id="bview"></div>
     </section>
 
@@ -397,7 +399,7 @@ const known = {}; // "Name [id]" -> stop
 let timers = {};
 function wireSearch(inputId, onPick, opt = {}) {
   const input = $("#" + inputId), list = $(".ac-list", input.parentElement);
-  let items = [], active = -1, seq = 0;
+  let items = [], active = -1, seq = 0, noMatch = false;
   const close = () => { list.hidden = true; active = -1; };
   const choose = (st) => {
     const label = opt.label ? opt.label(st) : `${st.name} [${st.stop_id}]`;
@@ -409,19 +411,21 @@ function wireSearch(inputId, onPick, opt = {}) {
       onmousedown: (e) => { e.preventDefault(); choose(st); },       // mousedown, so the input does not lose focus first
     }, ...(opt.render ? opt.render(st) : [h("span", {}, st.name), h("span", { class: "ac-id" }, ` [${st.stop_id}]`),
       h("span", { class: "ac-sub" }, ` · ${st.routes} route${st.routes === 1 ? "" : "s"}`)]))));
-    list.hidden = !items.length;
+    if (!items.length && noMatch && opt.empty) list.replaceChildren(h("div", { class: "ac-item" }, h("span", { class: "ac-sub" }, opt.empty(input.value.trim()))));
+    list.hidden = !items.length && !(noMatch && opt.empty);
   };
   input.addEventListener("input", () => {
     const v = input.value.trim();
     if (known[v]) { onPick(known[v]); close(); return; }
     clearTimeout(timers[inputId]);
+    noMatch = false;
     if (opt.url ? v.length < 1 : (v.length < 2 || /^[\d\s.,-]+$/.test(v))) { items = []; close(); return; }
     const mine = ++seq;
     timers[inputId] = setTimeout(async () => {
       try {
         const data = await (await fetch(opt.url ? opt.url(v) : "/stops?limit=10&q=" + encodeURIComponent(v))).json();
         if (mine !== seq) return;                                      // an older answer arrived late
-        items = data; active = -1; paint();
+        items = data; active = -1; noMatch = !data.length; paint();
       } catch (e) { /* suggestions are optional */ }
     }, 220);
   });
@@ -776,6 +780,15 @@ const fmtMin = (m) => (m === null || m === undefined ? "–" : m < 0.5 ? "due" :
 const fmtRange = (r) => (r ? (r[1] < 60 ? "<1" : `${Math.round(r[0] / 60)}–${Math.round(r[1] / 60)}`) : "");
 const SRC = { model: "AI", history: "history", history_partial: "history (part)", speed: "speed guess" };
 
+wireSearch("vsearch", (r) => {
+  if (curRoute && r.route_id !== curRoute.route_id) { curRoute = null; $("#bsearch").value = ""; }   // the route filter would hide this bus (as in the terminal)
+  selectBus(r.vehicle, true);
+}, {
+  url: (v) => "/buses/search?limit=10&q=" + enc(v),
+  label: (r) => r.vehicle,
+  empty: (v) => `No bus with "${v}" in its number is in the feed right now (it may be off duty or not sending GPS).`,
+  render: (r) => [h("span", {}, r.vehicle), h("span", { class: "ac-sub" }, ` · route ${r.route || "unknown"} · seen ${r.ping_age_s} s ago${r.stale ? " (old)" : ""}`)],
+});
 wireSearch("bsearch", (r) => selectRoute(r), {
   url: (v) => "/routes?limit=10&q=" + enc(v),
   label: (r) => r.route,
@@ -785,12 +798,12 @@ wireSearch("bsearch", (r) => selectRoute(r), {
 
 function selectRoute(r) {
   curRoute = { route_id: r.route_id, route: r.route }; curBus = null; fitNext = true;
-  $("#bsearch").value = r.route;
+  $("#bsearch").value = r.route; $("#vsearch").value = "";
   refreshBuses();
 }
-function clearRoute() { curRoute = null; curBus = null; $("#bsearch").value = ""; refreshBuses(); }
+function clearRoute() { curRoute = null; curBus = null; $("#bsearch").value = ""; $("#vsearch").value = ""; refreshBuses(); }
 function selectBus(v, pan) { curBus = v; fitNext = !!pan; refreshBuses(); }
-function backFromBus() { curBus = null; refreshBuses(); }
+function backFromBus() { curBus = null; $("#vsearch").value = ""; refreshBuses(); }
 
 async function patternLine(pid) {
   if (!patCache.has(pid)) patCache.set(pid, await getJSON("/route/pattern?pattern=" + enc(pid)));

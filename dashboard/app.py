@@ -122,6 +122,11 @@ def buses(route: Optional[str] = Query(None, description="route short name or ro
     return _ask(dash().all_buses, route)
 
 
+@app.get("/buses/search", summary="Find a bus by its number plate (whole plate or last digits)")
+def buses_search(q: str = Query(..., min_length=1, description="e.g. DL1PC1042 or 1042"), limit: int = Query(10, ge=1, le=30)):
+    return _ask(dash().search_buses, q, limit)
+
+
 @app.get("/bus", summary="One bus: route, direction, speed, progress, next stops with ETA, all feed fields")
 def bus(vehicle: str = Query(..., description="vehicle key as shown in /buses, e.g. DL1PC1042")):
     return _ask(dash().bus_detail, vehicle)

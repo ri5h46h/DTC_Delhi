@@ -176,4 +176,15 @@ check(not ub["matched"] and ub["why_unmatched"] and ub["next_stops"] == [] and u
 check(d.all_buses()["n_unresolved"] >= 1, "all_buses: unresolved buses are counted")
 _b.route_id = _rid; _b.assigned = False
 
+# ---- bus search by plate (the 'v' key)
+_k = next(iter(f.buses))
+_tail = _k[-3:]
+check(d.search_buses(_k)[0]["vehicle"] == _k, "search_buses: whole plate")
+check(d.search_buses(_k.lower().replace("dl", "dl-"))[0]["vehicle"] == _k if _k.upper().startswith("DL") else True, "search_buses: capitals and dashes do not matter")
+hits = d.search_buses(_tail)
+check(_k in [x["vehicle"] for x in hits] and all(x["vehicle"].upper().endswith(_tail.upper()) or _tail.upper() in x["vehicle"].upper() for x in hits), f"search_buses: last digits '{_tail}' -> {len(hits)} bus(es)")
+check(d.search_buses("zzzz9") == [] and d.search_buses("  -- ") == [], "search_buses: no match / empty gives []")
+check(len(d.search_buses("1", limit=3)) <= 3, "search_buses: limit")
+check({"vehicle", "route", "lat", "lon", "ping_age_s", "stale", "matched"} <= set(hits[0]), "search_buses: row fields")
+
 print(f"\nAll {ok} checks passed.")

@@ -597,16 +597,22 @@ async function refreshPlanLive() {
   if (!lastData || !LIVE_ON || document.hidden) return;
   const keys = new Map();
   for (const o of lastData.options) for (const l of o.legs) {
-    if (l.type === "bus" && l.live_buses !== undefined && l.from_stop_id != null && l.route_id != null) keys.set(l.from_stop_id + "|" + l.route_id, [l.from_stop_id, l.route_id]);
+    if (l.type === "bus" && l.live_buses !== undefined && l.from_stop_id != null && l.route_id != null) keys.set(l.from_stop_id + "|" + l.pattern, [l.from_stop_id, l.route_id, l.pattern]);
   }
   if (!keys.size) return;
   const ids = [...keys.keys()];
   try {
-    const res = await Promise.all(ids.map((k) => fetch(`/live/stop?stop_id=${encodeURIComponent(keys.get(k)[0])}&route_id=${encodeURIComponent(keys.get(k)[1])}&max_buses=3`).then((r) => r.json())));
+    const res = await Promise.all(ids.map((k) => fetch(`/live/stop?stop_id=${encodeURIComponent(keys.get(k)[0])}&route_id=${encodeURIComponent(keys.get(k)[1])}&pattern=${encodeURIComponent(keys.get(k)[2] || "")}&max_buses=3`).then((r) => r.json())));
     const by = new Map(ids.map((k, i) => [k, res[i].buses || []]));
     for (const o of lastData.options) for (const l of o.legs) {
-      const k = l.from_stop_id + "|" + l.route_id;
-      if (l.type === "bus" && by.has(k)) l.live_buses = by.get(k);
+      const k = l.from_stop_id + "|" + l.pattern;
+      if (l.type !== "bus" || !by.has(k)) continue;
+      // a bus that is missing from one refresh stays for up to 45 s (its tooltip shows the older ping age), so a bubble does not blink
+      const now = Date.now(), fresh = by.get(k), seen = (l._seen = l._seen || {});
+      for (const b of fresh) seen[b.vehicle] = { b, t: now };
+      const keep = (l.live_buses || []).filter((b) => !fresh.some((f) => f.vehicle === b.vehicle) && seen[b.vehicle] && now - seen[b.vehicle].t < 45000)
+        .map((b) => ({ ...b, ping_age_s: Math.round((b.ping_age_s || 0) + (now - seen[b.vehicle].t) / 1000) }));
+      l.live_buses = fresh.concat(keep);
     }
     if ($("#pane-plan").classList.contains("active")) {
       renderResults();

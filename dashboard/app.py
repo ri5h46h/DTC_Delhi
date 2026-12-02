@@ -94,8 +94,9 @@ def live_status():
 def live_stop(stop_id: str = Query(..., description="GTFS stop_id"),
               max_buses: int = Query(8, ge=1, le=30),
               route: Optional[str] = Query(None, description="only this route: route_id or short name, e.g. 534"),
-              route_id: Optional[str] = Query(None, description="same as route (the name the web page uses)")):
-    return _ask(dash().stop_board, stop_id, max_buses, route or route_id)
+              route_id: Optional[str] = Query(None, description="same as route (the name the web page uses)"),
+              pattern: Optional[str] = Query(None, description="only this direction, as 'route_id|direction' (from a journey leg)")):
+    return _ask(dash().stop_board, stop_id, max_buses, route or route_id, pattern)
 
 
 @app.get("/stops", summary="Find stops by name (every word must appear in the name)")

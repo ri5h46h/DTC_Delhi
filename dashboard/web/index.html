@@ -163,7 +163,7 @@
 <body>
 <header>
   <h1>Delhi bus dashboard <span>AI arrival times learned from real bus data</span></h1>
-  <div id="livepill"><i></i><span class="feedchip" id="feedchip" hidden></span><span id="pilltext">checking live feed</span><span class="unres" id="unres" hidden></span><span id="aitext"></span><span class="cd" id="cd" hidden></span></div>
+  <div id="livepill"><i></i><span class="feedchip" id="feedchip" hidden></span><span id="pilltext">checking live feed</span><span class="unres" id="unres" hidden></span><span id="traffic" hidden></span><span id="aitext"></span><span class="cd" id="cd" hidden></span></div>
 </header>
 
 <main>
@@ -197,7 +197,6 @@
 
       <button class="go" id="go">Find buses</button>
       <p class="hint">Tip: click the map to drop the start, then the destination. Drag a pin to adjust it.</p>
-      <p class="hint"><b>Preview:</b> the journey planner itself is the next step. The Stop board already works.</p>
 
       <div id="results"></div>
     </section>
@@ -483,7 +482,7 @@ function optionCard(opt, i, live) {
       h("div", {},
         h("div", { class: "route" }, `${leg.from} → ${leg.to}`),
         h("div", { class: "meta" }, `${leg.stops} stops · ride about ${Math.round(leg.ride_min)} min · wait about ${Math.round(leg.wait_min)} min `,
-          leg.wait_source === "live" ? h("span", {}, "(next live bus", leg.next_vehicle ? " " : "", leg.next_vehicle ? h("span", { class: "veh" }, leg.next_vehicle) : null, ")") : "(timetable average)"),
+          leg.wait_source === "live" ? h("span", {}, "(next live bus", leg.next_vehicle ? " " : "", leg.next_vehicle ? h("span", { class: "veh" }, leg.next_vehicle) : null, ")") : "(usual gap between buses)"),
         leg.description ? h("div", { class: "meta" }, leg.description) : null,
         liveLine(leg)));
   });
@@ -603,7 +602,7 @@ async function refreshPlanLive() {
   if (!keys.size) return;
   const ids = [...keys.keys()];
   try {
-    const res = await Promise.all(ids.map((k) => fetch(`/live/stop?stop_id=${keys.get(k)[0]}&route_id=${keys.get(k)[1]}&max_buses=3`).then((r) => r.json())));
+    const res = await Promise.all(ids.map((k) => fetch(`/live/stop?stop_id=${encodeURIComponent(keys.get(k)[0])}&route_id=${encodeURIComponent(keys.get(k)[1])}&max_buses=3`).then((r) => r.json())));
     const by = new Map(ids.map((k, i) => [k, res[i].buses || []]));
     for (const o of lastData.options) for (const l of o.legs) {
       const k = l.from_stop_id + "|" + l.route_id;
@@ -715,7 +714,7 @@ async function refreshLive() {
     if (f.last_error) NOTES.push("Feed problem: " + f.last_error);
     if (em.error) NOTES.push(em.error);
     setFoot();
-    if (!s.enabled) { set("", "live feed off"); chip.hidden = true; un.hidden = true; $("#aitext").textContent = ""; FEED = null; return; }
+    if (!s.enabled) { set("", "live feed off"); chip.hidden = true; un.hidden = true; $("#traffic").hidden = true; $("#aitext").textContent = ""; FEED = null; return; }
     // which feed the buses come from; OTD is shown as the fallback when Transport Stack has problems
     const src = String(f.source || "").replace(" (fallback)", "").replace(" demo", "");
     chip.hidden = false;
@@ -729,6 +728,11 @@ async function refreshLive() {
       un.textContent = `· ${m.unresolved_buses.toLocaleString()} unresolved bus${m.unresolved_buses === 1 ? "" : "es"}`;
       un.setAttribute("data-tip", `${m.unresolved_buses} live buses (${m.unresolved_routes} route ids) send a route id that is missing from the static GTFS, so they cannot be placed on any route and are left out of the stop board.` + (top ? ` Most common unknown route ids: ${top}.` : ""));
     } else { un.hidden = true; }
+    const tr = $("#traffic");
+    if (m.network_factor !== null && m.network_factor !== undefined) {
+      tr.hidden = false; tr.textContent = `· traffic x${m.network_factor}`;
+      tr.setAttribute("data-tip", `Traffic number: the average of observed ÷ normal stop-to-stop time of all buses in the last 10 minutes (${m.traffic_events} measurements). 1 = normal, above 1 = slower than usual. It scales the ride times of trips planned for now.`);
+    } else { tr.hidden = true; }
     $("#aitext").textContent = !em.loaded ? "· history ETA" : em.state === "on" ? "· AI ETA"
       : `· AI ETA warming up${em.events_10min != null ? ` (${em.events_10min}/${em.warm_after_events})` : ""}`;
     if (f.age_s === null) { set("warm", "waiting for first live data"); FEED = null; return; }
@@ -740,12 +744,11 @@ async function refreshLive() {
       else refreshPlanLive();
     }
     lastSnap = f.snapshots;
-  } catch (e) { set("", "server not reachable"); chip.hidden = true; un.hidden = true; $("#aitext").textContent = ""; FEED = null; }
+  } catch (e) { set("", "server not reachable"); chip.hidden = true; un.hidden = true; $("#traffic").hidden = true; $("#aitext").textContent = ""; FEED = null; }
   finally { polling = false; }
 }
 refreshLive();
 setInterval(refreshLive, 10000);
-showTab("board");   // the Stop board is the finished tab; the planner is the next step
 
 (async () => {
   try {

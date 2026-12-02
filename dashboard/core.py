@@ -42,6 +42,10 @@ class NotFound(Exception):
     pass
 
 
+class BadRequest(Exception):
+    pass
+
+
 class _Force(threading.Event):
     """fetch_loop waits on this event between two feed requests. We note when the wait starts, so the page can count down."""
     wait_started = None
@@ -67,11 +71,12 @@ def _r(x, n=0):
 
 class Dash:
     def __init__(self, demo=False, gtfs=None, models=None, eta_table=None, using_otd=False,
-                 use_ai=True, use_shapes=True, refresh=15, eta="history"):
+                 use_ai=True, use_shapes=True, refresh=15, eta="history", headways=None):
         self.demo, self.using_otd, self.use_ai, self.use_shapes = demo, using_otd, use_ai, use_shapes
         self.gtfs = str(gtfs or ROOT / ex.GTFS_DIR)
         self.models = str(models or ROOT / ex.MODELS_DIR)
         self.eta_table = str(eta_table or ROOT / ex.ETA_TABLE)
+        self.headways_path = str(headways or ROOT / "data" / "headways.csv.gz")      # made by dashboard/build_headways.py
         self.refresh, self.eta = refresh, eta
         self.static = self.fleet = self.source = None
         self.ctl = _Ctl()
@@ -79,6 +84,7 @@ class Dash:
         self.notes = []                # things the user should know (no table, no models ...)
         self.loaded_in_s = None
         self._thread = None
+        self._planner = None
 
     # ------------------------------------------------------------ start / stop
     def start(self, background=True):
@@ -104,6 +110,9 @@ class Dash:
                 self.fleet.ai = ex.load_ai(self.models, self.gtfs)
                 if self.fleet.ai is None:
                     self.notes.append("AI ETA is off (model files not found or could not be loaded); history ETA is used.")
+            if not Path(self.headways_path).exists():
+                self.notes.append("No bus-gap table (data/headways.csv.gz): the wait without a live bus is guessed as 15 min. "
+                                  "Make it with: uv run python dashboard/build_headways.py")
             keys = {"otd": ex.OTD_API_KEY, "tstack": ex.TSTACK_API_KEY}
             other = "tstack" if self.using_otd else "otd"
             if ex.key_ok(keys[name]):
@@ -112,6 +121,8 @@ class Dash:
                 self.live_error = (f"no {ex.LABEL[name]} key found; put it in .env "
                                    f"({'OTD_API_KEY' if self.using_otd else 'TSTACK_API_KEY'}). Live buses are off.")
         self.loaded_in_s = time.time() - t0
+        if background:                                   # build the planner's network now, so the first trip is not slow
+            threading.Thread(target=lambda: self.planner().net(), daemon=True).start()
         if self.source is None:
             return
         if background:
@@ -156,7 +167,7 @@ class Dash:
         return out
 
     # ------------------------------------------------------------ the stop board
-    def stop_board(self, stop_id, max_buses=8, route=None):
+    def stop_board(self, stop_id, max_buses=8, route=None, pattern=None):
         """Buses coming to one stop, soonest first.
         route = a route_id or the short name (e.g. 534) to show only that route."""
         sid = self._sid(stop_id)
@@ -171,6 +182,8 @@ class Dash:
             if want and want not in (str(b.route_id).lower(), str(r["route"]).lower()):
                 continue
             pat, away = self._pattern_and_stops_away(sid, b, r)
+            if pattern and (pat is None or f"{pat.route_id}|{pat.direction}" != pattern):
+                continue
             source, source_text = METHOD.get(r["src"], ("speed", "distance / speed (rough guess)"))
             out.append({
                 "route": r["route"], "route_id": b.route_id, "description": f"towards {r['to']}", "headsign": r["to"],
@@ -239,6 +252,55 @@ class Dash:
                                   for s, n, la, lo in zip(p.stop_ids, p.names, p.lat, p.lon)]}
         raise NotFound(f"unknown pattern {pattern_id}")
 
+    # ------------------------------------------------------------ traffic number
+    def traffic_factor(self):
+        """(factor, events, reason). The same idea as the 'traffic x1.534' of the hackathon project.
+        factor = mean of (observed / normal stop-to-stop time) of all buses in the last 10 minutes, from eta/live_eta.py.
+        1.0 = normal, above 1 = slower than usual. None (with a reason) until 100 events are in, or when the AI engine is off."""
+        f = self.fleet
+        if f.ai is None:
+            return None, 0, "the traffic number needs the AI engine (models/ folder)"
+        try:
+            st = f.ai.status(time.time())
+        except Exception as e:
+            return None, 0, f"traffic number not available ({type(e).__name__})"
+        n, r = int(st.get("events_10min") or 0), st.get("city_ratio_10min")
+        if n < f.ai_warm_min or r is None or r != r:
+            return None, n, f"live data is still warming up ({n}/{f.ai_warm_min} events)"
+        return float(r), n, None
+
+    # ------------------------------------------------------------ places and planning
+    def parse_place(self, text, name="place"):
+        """'lat,lon' or 'stop:<stop_id>' -> (lat, lon)."""
+        t = str(text).strip()
+        if t.lower().startswith("stop:"):
+            sid = t[5:].strip()
+            if sid not in self.static.stops:
+                raise NotFound(f"{name}: unknown stop_id {sid}")
+            return self.static.stops[sid][1], self.static.stops[sid][2]
+        try:
+            lat, lon = (float(x) for x in t.split(","))
+        except Exception:
+            raise BadRequest(f"{name} must be 'lat,lon' (e.g. 28.61,77.21) or 'stop:<stop_id>'")
+        if not (26.5 <= lat <= 31.2 and 75.5 <= lon <= 78.6):
+            raise BadRequest(f"{name} is outside the area covered (Delhi and the region around it)")
+        return lat, lon
+
+    def planner(self):
+        if self._planner is None:
+            from dashboard.planner import Planner
+            self._planner = Planner(self)
+        return self._planner
+
+    def plan(self, origin, dest, depart="now", max_transfers=2, max_options=3, use_live=True):
+        if depart != "now":
+            try:
+                hh, mm = depart.split(":")[:2]
+                assert 0 <= int(hh) < 24 and 0 <= int(mm) < 60
+            except Exception:
+                raise BadRequest("depart must be HH:MM (24-hour, IST) or 'now'")
+        return self.planner().plan(origin, dest, depart, max_transfers=max_transfers, max_options=max_options, use_live=use_live)
+
     # ------------------------------------------------------------ status
     def status(self):
         """Same shape as the hackathon /live/status (enabled, feed, model), so the page pill works the same."""
@@ -247,6 +309,7 @@ class Dash:
         unres = f.unresolved_buses()
         by = Counter(str(b.row.get("trip.route_id") or "(none)") for b in unres)
         ai_state = (f.ai_state or "starting") if f.ai is not None else "off"
+        tf, tf_n, tf_why = self.traffic_factor()
         events = None
         if f.ai is not None:
             try:
@@ -264,6 +327,7 @@ class Dash:
                       "unresolved_buses": len(unres), "unresolved_routes": len(by),
                       "unresolved_top_routes": [{"route_id": r, "buses": n} for r, n in by.most_common(5)],
                       "warm": ai_state == "on",
+                      "network_factor": None if tf is None else round(tf, 3), "traffic_events": tf_n, "traffic_note": tf_why,
                       "eta_model": {"loaded": f.ai is not None, "state": ai_state, "error": f.ai_err,
                                     "events_10min": events, "warm_after_events": f.ai_warm_min}},
             "eta_default": f.eta_mode, "notes": self.notes}
@@ -288,4 +352,6 @@ class Dash:
                 "network": f"{len(st.stops):,} stops, {len(st.routes):,} routes ({st.n_shape:,} of {st.n_patterns:,} route patterns with road shapes)",
                 "eta_days": days, "stops": len(st.stops), "routes": len(st.routes),
                 "history_table": None if hist is None else {"pairs": len(hist.seg), "routes": len(hist.routes)},
+                "planner": {"network_built": self._planner is not None and self._planner._net is not None,
+                            "bus_gap_table": bool(self._planner and self._planner.headways.tph) or None if self._planner else None},
                 "loaded_in_s": _r(self.loaded_in_s, 1)}

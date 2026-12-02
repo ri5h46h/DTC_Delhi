@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 from fastapi import FastAPI, HTTPException, Query  # noqa: E402
 from fastapi.responses import FileResponse  # noqa: E402
 
-from dashboard.core import Dash, NotFound  # noqa: E402
+from dashboard.core import BadRequest, Dash, NotFound  # noqa: E402
 
 AREA = (26.5, 31.2, 75.5, 78.6)       # lat min, lat max, lon min, lon max (wider than Delhi on purpose: inter-state routes)
 state = {"dash": None}
@@ -40,18 +40,23 @@ async def lifespan(app):
         use_shapes=not _flag("DASH_NO_SHAPES"), eta=os.getenv("DASH_ETA", "history"),
         refresh=int(os.getenv("DASH_REFRESH", "15")),
         gtfs=os.getenv("DASH_GTFS") or None, models=os.getenv("DASH_MODELS") or None,
-        eta_table=os.getenv("DASH_ETA_TABLE") or None)
+        eta_table=os.getenv("DASH_ETA_TABLE") or None, headways=os.getenv("DASH_HEADWAYS") or None)
     state["dash"].start()
     yield
     state["dash"].stop()
 
 
 DESCRIPTION = """
-Delhi bus dashboard (M.Tech dissertation). First version: **stop board**. The journey planner (`/plan`) comes next.
+Delhi bus dashboard (M.Tech dissertation): **stop board** and **journey planner**.
 
-For every bus coming to a stop: ETA (AI estimate with a 10-90% range when the AI is warm, otherwise typical past
-travel times), stops away, vehicle number and where the bus is. No lateness against the timetable is claimed,
-because trip ids do not link reliably to the timetable.
+Stop board: for every bus coming to a stop, the ETA (AI estimate with a 10-90% range when the AI is warm, otherwise typical
+past travel times), stops away, vehicle number and where the bus is.
+
+Journey planner: up to 3 options (walk, bus, transfer, walk). Ride times come from our own collected data (history table,
+road shapes). For trips starting **now** they are scaled by the live traffic number and the waiting time is the time until
+the next live bus. Main endpoint: `GET /journeys?from=28.6139,77.2090&to=stop:<stop_id>&depart=now`
+
+No lateness against the timetable is claimed anywhere, because trip ids do not link reliably to the timetable.
 """
 
 app = FastAPI(title="Delhi bus dashboard", version="0.1", description=DESCRIPTION, lifespan=lifespan)
@@ -66,6 +71,8 @@ def _ask(fn, *args, **kw):
         return fn(*args, **kw)
     except NotFound as e:
         raise HTTPException(404, str(e))
+    except BadRequest as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/", include_in_schema=False)
@@ -86,8 +93,9 @@ def live_status():
 @app.get("/live/stop", summary="Buses coming to one stop, soonest first")
 def live_stop(stop_id: str = Query(..., description="GTFS stop_id"),
               max_buses: int = Query(8, ge=1, le=30),
-              route: Optional[str] = Query(None, description="only this route: route_id or short name, e.g. 534")):
-    return _ask(dash().stop_board, stop_id, max_buses, route)
+              route: Optional[str] = Query(None, description="only this route: route_id or short name, e.g. 534"),
+              route_id: Optional[str] = Query(None, description="same as route (the name the web page uses)")):
+    return _ask(dash().stop_board, stop_id, max_buses, route or route_id)
 
 
 @app.get("/stops", summary="Find stops by name (every word must appear in the name)")
@@ -106,6 +114,25 @@ def route_pattern(pattern: str = Query(..., description="'<route_id>|<direction>
     return _ask(dash().route_pattern, pattern)
 
 
-@app.get("/plan", summary="Journey planner (not built yet, next step)")
-def plan():
-    raise HTTPException(501, "The journey planner is not built yet. It is the next step; the Stop board works.")
+@app.get("/plan", summary="Journey options between two points (used by the web page)")
+def plan(from_lat: float = Query(..., ge=AREA[0], le=AREA[1]), from_lon: float = Query(..., ge=AREA[2], le=AREA[3]),
+         to_lat: float = Query(..., ge=AREA[0], le=AREA[1]), to_lon: float = Query(..., ge=AREA[2], le=AREA[3]),
+         depart: str = Query("now", description="HH:MM in IST (24-hour), or 'now'"),
+         max_transfers: int = Query(2, ge=0, le=3),
+         live: bool = Query(True, description="use live traffic and live buses (only for 'now')")):
+    return _ask(dash().plan, (from_lat, from_lon), (to_lat, to_lon), depart, max_transfers, 3, live)
+
+
+@app.get("/journeys", summary="Journey options between two places",
+         description="Returns up to 3 options, quickest first. Each option has legs (walk / bus) with ride and wait minutes, "
+                     "the road-following path as [lat, lon] points, a confidence label, and (for depart=now) the live buses "
+                     "coming to each boarding stop with vehicle number and ETA. Places: 'lat,lon' or 'stop:<stop_id>'.")
+def journeys(from_: str = Query(..., alias="from", description="'lat,lon' or 'stop:<stop_id>'", examples=["28.6139,77.2090"]),
+             to: str = Query(..., description="'lat,lon' or 'stop:<stop_id>'", examples=["28.5355,77.2640"]),
+             depart: str = Query("now", description="'now' or HH:MM in IST (24-hour)"),
+             max_transfers: int = Query(2, ge=0, le=3),
+             live: bool = Query(True, description="use live data (only applies when depart=now)"),
+             max_options: int = Query(3, ge=1, le=5)):
+    a, b = _ask(dash().parse_place, from_, "from"), _ask(dash().parse_place, to, "to")
+    res = _ask(dash().plan, a, b, depart, max_transfers, max_options, live)
+    return {"from": {"lat": a[0], "lon": a[1]}, "to": {"lat": b[0], "lon": b[1]}, **res}

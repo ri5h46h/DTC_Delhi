@@ -127,4 +127,19 @@ try:
 except core.NotFound:
     check(True, "bad pattern -> NotFound")
 
+# ---- traffic number (needs the AI engine, so here we only check the "not available" answers and a faked engine)
+fac, ev, why = d.traffic_factor()
+check(fac is None and why, f"traffic number: none without AI ({why})")
+check(s["model"]["network_factor"] is None, "status: network_factor is None without AI")
+class _AI:
+    def status(self, now): return {"city_ratio_10min": 1.5342, "events_10min": 250}
+f.ai = _AI(); f.ai_warm_min = 100
+fac, ev, why = d.traffic_factor()
+check(abs(fac - 1.5342) < 1e-9 and ev == 250, f"traffic number: faked engine gives x{fac} from {ev} events")
+st = d.status()["model"]
+check(st["network_factor"] == 1.534 and st["traffic_events"] == 250, "status: traffic number reaches the page (x1.534)")
+f.ai_warm_min = 1000
+check(d.traffic_factor()[0] is None, "traffic number: hidden while too few events")
+f.ai = None
+
 print(f"\nAll {ok} checks passed.")

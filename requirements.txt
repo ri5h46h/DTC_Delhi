@@ -7,3 +7,5 @@ lightgbm
 scikit-learn
 matplotlib
 windows-curses; sys_platform == "win32"
+fastapi
+uvicorn

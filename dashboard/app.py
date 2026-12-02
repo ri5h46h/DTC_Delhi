@@ -1,0 +1,111 @@
+"""
+app.py - the dashboard API (FastAPI) and the web page.
+
+Start it from the project folder (the one that has explorer/, eta/, gtfs/), the same way as the hackathon project:
+    uv run uvicorn dashboard.app:app --reload              live (keys in .env, gtfs/ folder, models/ and data/eta_table.csv.gz)
+    DASH_DEMO=1 uv run uvicorn dashboard.app:app --reload  fake buses, no keys and no GTFS files needed
+or with options (--demo, --no-ai, --using-otd ...):   uv run python dashboard/run.py --demo
+Then open  http://127.0.0.1:8000/       (the web page)
+and        http://127.0.0.1:8000/docs   (every endpoint, try them by hand)
+
+All the work is done in dashboard/core.py. This file only turns it into web endpoints.
+"""
+import os
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Optional
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from fastapi import FastAPI, HTTPException, Query  # noqa: E402
+from fastapi.responses import FileResponse  # noqa: E402
+
+from dashboard.core import Dash, NotFound  # noqa: E402
+
+AREA = (26.5, 31.2, 75.5, 78.6)       # lat min, lat max, lon min, lon max (wider than Delhi on purpose: inter-state routes)
+state = {"dash": None}
+
+
+def _flag(name):
+    return os.getenv(name, "").strip().lower() in ("1", "true", "yes")
+
+
+@asynccontextmanager
+async def lifespan(app):
+    # settings come from environment variables, which dashboard/run.py sets from its options
+    state["dash"] = Dash(
+        demo=_flag("DASH_DEMO"), using_otd=_flag("DASH_USING_OTD"), use_ai=not _flag("DASH_NO_AI"),
+        use_shapes=not _flag("DASH_NO_SHAPES"), eta=os.getenv("DASH_ETA", "history"),
+        refresh=int(os.getenv("DASH_REFRESH", "15")),
+        gtfs=os.getenv("DASH_GTFS") or None, models=os.getenv("DASH_MODELS") or None,
+        eta_table=os.getenv("DASH_ETA_TABLE") or None)
+    state["dash"].start()
+    yield
+    state["dash"].stop()
+
+
+DESCRIPTION = """
+Delhi bus dashboard (M.Tech dissertation). First version: **stop board**. The journey planner (`/plan`) comes next.
+
+For every bus coming to a stop: ETA (AI estimate with a 10-90% range when the AI is warm, otherwise typical past
+travel times), stops away, vehicle number and where the bus is. No lateness against the timetable is claimed,
+because trip ids do not link reliably to the timetable.
+"""
+
+app = FastAPI(title="Delhi bus dashboard", version="0.1", description=DESCRIPTION, lifespan=lifespan)
+
+
+def dash():
+    return state["dash"]
+
+
+def _ask(fn, *args, **kw):
+    try:
+        return fn(*args, **kw)
+    except NotFound as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/", include_in_schema=False)
+def home():
+    return FileResponse(ROOT / "dashboard" / "web" / "index.html")
+
+
+@app.get("/health", summary="What is loaded (stops, routes, history table)")
+def health():
+    return dash().health()
+
+
+@app.get("/live/status", summary="Live feed, AI ETA state and notes (used by the status pill)")
+def live_status():
+    return dash().status()
+
+
+@app.get("/live/stop", summary="Buses coming to one stop, soonest first")
+def live_stop(stop_id: str = Query(..., description="GTFS stop_id"),
+              max_buses: int = Query(8, ge=1, le=30),
+              route: Optional[str] = Query(None, description="only this route: route_id or short name, e.g. 534")):
+    return _ask(dash().stop_board, stop_id, max_buses, route)
+
+
+@app.get("/stops", summary="Find stops by name (every word must appear in the name)")
+def stops(q: str = Query(..., min_length=2), limit: int = Query(10, ge=1, le=50)):
+    return dash().search_stops(q, limit)
+
+
+@app.get("/stops/near", summary="Stops close to a point, nearest first")
+def stops_near(lat: float = Query(..., ge=AREA[0], le=AREA[1]), lon: float = Query(..., ge=AREA[2], le=AREA[3]),
+               n: int = Query(8, ge=1, le=20), max_m: int = Query(1500, ge=100, le=5000)):
+    return dash().stops_near(lat, lon, n, max_m)
+
+
+@app.get("/route/pattern", summary="Road line and stops of one route direction (for the map)")
+def route_pattern(pattern: str = Query(..., description="'<route_id>|<direction>', given in every bus row of /live/stop")):
+    return _ask(dash().route_pattern, pattern)
+
+
+@app.get("/plan", summary="Journey planner (not built yet, next step)")
+def plan():
+    raise HTTPException(501, "The journey planner is not built yet. It is the next step; the Stop board works.")

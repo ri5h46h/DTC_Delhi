@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delhi bus dashboard</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root {
+    --paper: #f4f1ea;
+    --card: #fbfaf6;
+    --ink: #1e2522;
+    --muted: #68716b;
+    --line: #d9d5c9;
+    --green: #12654a;
+    --green-dark: #0d4b37;
+    --amber: #b86e12;
+    --red: #b3342b;
+    --blue: #2b5f9e;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--paper); color: var(--ink);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    display: flex; flex-direction: column;
+  }
+  .num { font-variant-numeric: tabular-nums; }
+
+  header {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+    padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--card);
+  }
+  header h1 { font-size: 16px; font-weight: 650; margin: 0; letter-spacing: 0.01em; }
+  header h1 span { font-weight: 400; color: var(--muted); margin-left: 8px; font-size: 13px; }
+  #livepill { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 8px; }
+  #livepill i { width: 8px; height: 8px; border-radius: 50%; background: #aaa; display: inline-block; }
+  #livepill .unres { color: #8a5a00; cursor: help; border-bottom: 1px dotted #b8872a; }
+  .feedchip { font-weight: 600; font-size: 12px; padding: 1px 8px; border-radius: 999px; color: var(--green-dark); background: #e4efe9; border: 1px solid #a9cbbd; }
+  .feedchip.warn { color: #8a5a00; background: #fbf3e4; border-color: #e3c496; }
+  .cd { font-variant-numeric: tabular-nums; font-weight: 650; font-size: 12px; padding: 2px 10px; border-radius: 999px; color: #fff; white-space: nowrap;
+        background: linear-gradient(to right, var(--green-dark) calc(var(--p, 0) * 100%), var(--green) 0); }
+  .cd.busy { background: var(--amber); }
+  #livepill.on i { background: var(--green); }
+  #livepill.warm i { background: var(--amber); }
+
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 420px 1fr; }
+  aside { border-right: 1px solid var(--line); overflow-y: auto; background: var(--paper); }
+  #map { height: 100%; min-height: 300px; background: #e7e3d8; }
+
+  .tabs { display: flex; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
+  .tabs button {
+    flex: 1; padding: 10px 0; border: 0; background: none; font: inherit; color: var(--muted);
+    cursor: pointer; border-bottom: 2px solid transparent;
+  }
+  .tabs button.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--green); }
+  /* our own tooltip and stop picker (instead of the browser / macOS ones) */
+  #tip { position: fixed; z-index: 3000; max-width: 320px; display: none; pointer-events: none; background: var(--ink); color: #fff;
+         font-size: 12.5px; line-height: 1.4; padding: 7px 10px; border-radius: 5px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  .ac { position: relative; flex: 1; min-width: 0; }
+  .ac-list { position: absolute; left: 0; right: 0; top: 100%; margin-top: 3px; z-index: 1500; max-height: 280px; overflow-y: auto; scrollbar-width: thin;
+             background: #fff; border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 6px 18px rgba(30,37,34,.14); }
+  .ac-item { padding: 7px 10px; cursor: pointer; border-top: 1px solid #efece3; font-size: 13.5px; }
+  .ac-item:first-child { border-top: 0; }
+  .ac-item.act, .ac-item:hover { background: #eef6f2; }
+  .ac-id, .ac-sub { color: var(--muted); font-size: 12px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: #fff; }
+  .seg button { border: 0; background: none; padding: 7px 14px; font: inherit; color: var(--muted); cursor: pointer; }
+  .seg button.on { background: var(--green); color: #fff; }
+  .pane { padding: 14px 16px 24px; display: none; }
+  .pane.active { display: block; }
+
+  label.f { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 3px; }
+  .row { display: flex; gap: 6px; }
+  input[type=text] {
+    width: 100%; padding: 8px 9px; border: 1px solid var(--line); border-radius: 5px;
+    background: #fff; font: inherit; color: var(--ink);
+  }
+  input:focus { outline: 2px solid #9cc7b6; outline-offset: -1px; }
+  button.small {
+    padding: 0 10px; border: 1px solid var(--line); background: var(--card); border-radius: 5px;
+    font: inherit; color: var(--ink); cursor: pointer; white-space: nowrap;
+  }
+  button.small:hover { background: #efece3; }
+  button.small.on { background: var(--green); color: #fff; border-color: var(--green); }
+  .swap { text-align: right; margin: 4px 0 0; }
+  .swap button { border: 0; background: none; color: var(--green); cursor: pointer; font: inherit; padding: 2px 0; }
+  button.go {
+    margin-top: 14px; width: 100%; padding: 10px; border: 0; border-radius: 5px;
+    background: var(--green); color: #fff; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  button.go:hover { background: var(--green-dark); }
+  button.go:disabled { background: #8aa89d; cursor: default; }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 8px 0 0; }
+
+  #results { margin-top: 18px; }
+  .msg { color: var(--muted); padding: 10px 0; }
+  .msg.err { color: var(--red); }
+
+  .opt {
+    border: 1px solid var(--line); background: var(--card); border-radius: 6px;
+    padding: 12px 14px; margin-bottom: 10px; cursor: pointer;
+  }
+  .opt.sel { border-color: var(--green); box-shadow: inset 3px 0 0 var(--green); }
+  .opt-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .opt-time { font-size: 24px; font-weight: 650; line-height: 1; }
+  .opt-time small { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 2px; }
+  .quiet { margin-top: 6px; font-size: 12.5px; }
+  .opt-sub { color: var(--muted); font-size: 13px; }
+  .tags { margin-left: auto; display: flex; gap: 5px; flex-wrap: wrap; }
+  .tag { font-size: 11.5px; padding: 1px 6px; border-radius: 3px; border: 1px solid var(--line); color: var(--muted); background: #fff; }
+  .tag.good { color: var(--green); border-color: #a9cbbd; }
+  .tag.mid { color: var(--amber); border-color: #e3c496; }
+  .tag.low { color: var(--red); border-color: #e0aaa5; }
+
+  .legs { margin: 10px 0 0; padding: 0; list-style: none; }
+  .leg { display: grid; grid-template-columns: minmax(58px, fit-content(96px)) 1fr; gap: 8px; padding: 6px 0; border-top: 1px dashed var(--line); }
+  .leg:first-child { border-top: 0; }
+  .leg.walk { color: var(--muted); font-size: 13px; }
+  .badge {
+    display: inline-block; box-sizing: border-box; min-width: 54px; max-width: 96px; text-align: center;
+    padding: 3px 7px; border-radius: 4px; background: var(--green); color: #fff; font-weight: 600;
+    font-size: 12.5px; letter-spacing: 0.02em; line-height: 1.15; height: fit-content;
+    white-space: normal; overflow-wrap: anywhere;
+  }
+  .badge .dir { display: block; font-size: 9.5px; font-weight: 600; letter-spacing: 0.08em; opacity: .85; }
+  .veh { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--green); font-weight: 650; }
+  .leg .route { font-weight: 600; }
+  .leg .meta { color: var(--muted); font-size: 12.5px; }
+  .live { margin-top: 5px; font-size: 12.5px; }
+  .live b { color: var(--green); font-weight: 650; }
+  .live .none { color: var(--muted); }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
+  .chip { border: 1px solid #a9cbbd; background: #eef6f2; color: var(--green-dark); border-radius: 3px; padding: 1px 6px; font-size: 12px; }
+  .chip.stand { border-color: #e3c496; background: #fbf3e4; color: var(--amber); }
+
+  .board-row { display: grid; grid-template-columns: minmax(58px, fit-content(96px)) 1fr auto; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line); align-items: center; }
+  .board-row:first-child { border-top: 0; }
+  .board-row .eta { font-size: 18px; font-weight: 650; text-align: right; }
+  .board-row .eta small { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .board-row .desc { font-size: 13px; }
+  .board-row .meta { color: var(--muted); font-size: 12.5px; }
+  .foot { padding: 14px 16px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
+
+  .pin {
+    width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; color: #fff; font-weight: 700;
+    font-size: 12px; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.35);
+  }
+  .busmark {
+    background: var(--ink); color: #fff; font-size: 11px; font-weight: 650; padding: 1px 5px; border-radius: 3px;
+    border: 1px solid #fff; white-space: nowrap; width: auto !important; height: auto !important;
+  }
+
+  @media (max-width: 820px) {
+    main { grid-template-columns: 1fr; grid-template-rows: 44vh auto; }
+    #map { order: -1; }
+    aside { border-right: 0; border-top: 1px solid var(--line); }
+    header h1 span { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Delhi bus dashboard <span>AI arrival times learned from real bus data</span></h1>
+  <div id="livepill"><i></i><span class="feedchip" id="feedchip" hidden></span><span id="pilltext">checking live feed</span><span class="unres" id="unres" hidden></span><span id="aitext"></span><span class="cd" id="cd" hidden></span></div>
+</header>
+
+<main>
+  <aside>
+    <div class="tabs">
+      <button id="tab-plan" class="active">Plan a trip</button>
+      <button id="tab-board">Stop board</button>
+    </div>
+
+    <section id="pane-plan" class="pane active">
+      <label class="f" for="from">From</label>
+      <div class="row">
+        <div class="ac"><input id="from" type="text" autocomplete="off" spellcheck="false" placeholder="Stop name, or lat, lon"><div class="ac-list" hidden></div></div>
+        <button class="small" id="pick-from" data-tip="Then click the map">On map</button>
+      </div>
+
+      <div class="swap"><button id="swap">Swap</button></div>
+
+      <label class="f" for="to" style="margin-top:0">To</label>
+      <div class="row">
+        <div class="ac"><input id="to" type="text" autocomplete="off" spellcheck="false" placeholder="Stop name, or lat, lon"><div class="ac-list" hidden></div></div>
+        <button class="small" id="pick-to" data-tip="Then click the map">On map</button>
+      </div>
+
+      <label class="f">Leave</label>
+      <div class="row">
+        <input id="when" type="hidden" value="now">
+        <div class="seg"><button type="button" id="when-now" class="on">Now</button><button type="button" id="when-at">At time</button></div>
+        <input id="time" type="text" inputmode="numeric" maxlength="5" value="09:30" placeholder="HH:MM" style="display:none; width:90px">
+      </div>
+
+      <button class="go" id="go">Find buses</button>
+      <p class="hint">Tip: click the map to drop the start, then the destination. Drag a pin to adjust it.</p>
+      <p class="hint"><b>Preview:</b> the journey planner itself is the next step. The Stop board already works.</p>
+
+      <div id="results"></div>
+    </section>
+
+    <section id="pane-board" class="pane">
+      <label class="f" for="bstop">Bus stop</label>
+      <div class="ac"><input id="bstop" type="text" autocomplete="off" spellcheck="false" placeholder="Start typing a stop name"><div class="ac-list" hidden></div></div>
+      <p class="hint">Buses on their way to this stop, with live arrival times. Updates every 15 seconds.</p>
+      <div id="board" style="margin-top:12px"></div>
+    </section>
+
+    <div class="foot" id="foot"></div>
+  </aside>
+
+  <div id="map"></div>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+
+// small DOM helper: text is always inserted as text, never as HTML
+function h(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k === "title") e.setAttribute("data-tip", v);          // our own tooltip (see below), not the browser one
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return e;
+}
+
+// ---------------------------------------------------------------- our own tooltip (same look everywhere, not the OS one)
+const tipEl = h("div", { id: "tip" });
+document.body.append(tipEl);
+document.addEventListener("mouseover", (e) => {
+  const t = e.target.closest ? e.target.closest("[data-tip]") : null;
+  if (!t || !t.dataset.tip) { tipEl.style.display = "none"; return; }
+  tipEl.textContent = t.dataset.tip;
+  tipEl.style.display = "block";
+  const r = t.getBoundingClientRect(), w = tipEl.offsetWidth, hh = tipEl.offsetHeight;
+  const x = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8));
+  const y = r.bottom + 8 + hh > innerHeight ? r.top - hh - 8 : r.bottom + 8;
+  tipEl.style.left = x + "px"; tipEl.style.top = y + "px";
+});
+document.addEventListener("scroll", () => { tipEl.style.display = "none"; }, true);
+
+const BUS_COLORS = ["#12654a", "#a4531a", "#2b5f9e", "#7a3b8c"];
+let LIVE_ON = false;
+let FOOT = "", NOTES = [];
+function setFoot() { $("#foot").textContent = [FOOT, ...NOTES].filter(Boolean).join("  ·  "); }
+
+// ---------------------------------------------------------------- map
+const map = L.map("map").setView([28.6139, 77.2090], 11);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors",
+}).addTo(map);
+const drawLayer = L.layerGroup().addTo(map);
+const busLayer = L.layerGroup().addTo(map);
+
+// Bus bubbles glide to their new position instead of jumping.
+const busMgr = {
+  m: new Map(),
+  calm: !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches),
+  sync(items) {
+    const seen = new Set();
+    for (const it of items) {
+      seen.add(it.key);
+      const e = this.m.get(it.key);
+      if (!e) {
+        const marker = L.marker([it.lat, it.lon], { icon: L.divIcon({ className: "busmark", html: it.label, iconSize: null }) })
+          .bindTooltip(it.tip).addTo(busLayer);
+        this.m.set(it.key, { marker, raf: 0 });
+      } else {
+        e.marker.setTooltipContent(it.tip);
+        this.move(e, it.lat, it.lon);
+      }
+    }
+    for (const [k, e] of this.m) {
+      if (!seen.has(k)) { cancelAnimationFrame(e.raf); busLayer.removeLayer(e.marker); this.m.delete(k); }
+    }
+  },
+  move(e, lat, lon) {
+    cancelAnimationFrame(e.raf);
+    const from = e.marker.getLatLng();
+    const dLat = lat - from.lat, dLon = lon - from.lng;
+    if (Math.abs(dLat) < 1e-7 && Math.abs(dLon) < 1e-7) return;
+    if (this.calm || map.distance(from, [lat, lon]) > 3000) { e.marker.setLatLng([lat, lon]); return; }
+    const t0 = performance.now(), dur = 4000;
+    const step = (t) => {
+      const p = Math.min(1, (t - t0) / dur);
+      const q = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;      // ease in and out
+      e.marker.setLatLng([from.lat + dLat * q, from.lng + dLon * q]);
+      if (p < 1) e.raf = requestAnimationFrame(step);
+    };
+    e.raf = requestAnimationFrame(step);
+  },
+  clear() {
+    for (const e of this.m.values()) cancelAnimationFrame(e.raf);
+    this.m.clear();
+    busLayer.clearLayers();
+  },
+};
+
+const pins = { from: null, to: null };
+const pinMarkers = { from: null, to: null };
+const PIN_COLOR = { from: "#12654a", to: "#b3342b" };
+let pickTarget = null;
+
+function pinIcon(which) {
+  return L.divIcon({
+    className: "", iconSize: [22, 22], iconAnchor: [11, 11],
+    html: `<div class="pin" style="background:${PIN_COLOR[which]}">${which === "from" ? "A" : "B"}</div>`,
+  });
+}
+
+function setPoint(which, lat, lon, label) {
+  pins[which] = { lat, lon, label };
+  $("#" + which).value = label;
+  if (pinMarkers[which]) pinMarkers[which].setLatLng([lat, lon]);
+  else {
+    const m = L.marker([lat, lon], { icon: pinIcon(which), draggable: true }).addTo(map);
+    m.on("dragend", () => {
+      const p = m.getLatLng();
+      setPoint(which, +p.lat.toFixed(5), +p.lng.toFixed(5), `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`);
+    });
+    pinMarkers[which] = m;
+  }
+}
+
+function setPick(which) {
+  pickTarget = pickTarget === which ? null : which;
+  $("#pick-from").classList.toggle("on", pickTarget === "from");
+  $("#pick-to").classList.toggle("on", pickTarget === "to");
+  map.getContainer().style.cursor = pickTarget ? "crosshair" : "";
+}
+
+map.on("click", (e) => {
+  if ($("#pane-board").classList.contains("active")) return;
+  const lat = +e.latlng.lat.toFixed(5), lon = +e.latlng.lng.toFixed(5);
+  const which = pickTarget || (!pins.from ? "from" : "to");
+  setPoint(which, lat, lon, `${lat}, ${lon}`);
+  if (pickTarget) setPick(null);
+});
+$("#pick-from").onclick = () => setPick("from");
+$("#pick-to").onclick = () => setPick("to");
+
+// ---------------------------------------------------------------- stop search
+const known = {}; // "Name [id]" -> stop
+let timers = {};
+function wireSearch(inputId, onPick) {
+  const input = $("#" + inputId), list = $(".ac-list", input.parentElement);
+  let items = [], active = -1, seq = 0;
+  const close = () => { list.hidden = true; active = -1; };
+  const choose = (st) => {
+    const label = `${st.name} [${st.stop_id}]`;
+    known[label] = st; input.value = label; items = []; close(); onPick(st);
+  };
+  const paint = () => {
+    list.replaceChildren(...items.map((st, i) => h("div", {
+      class: "ac-item" + (i === active ? " act" : ""),
+      onmousedown: (e) => { e.preventDefault(); choose(st); },       // mousedown, so the input does not lose focus first
+    }, h("span", {}, st.name), h("span", { class: "ac-id" }, ` [${st.stop_id}]`),
+      h("span", { class: "ac-sub" }, ` · ${st.routes} route${st.routes === 1 ? "" : "s"}`))));
+    list.hidden = !items.length;
+  };
+  input.addEventListener("input", () => {
+    const v = input.value.trim();
+    if (known[v]) { onPick(known[v]); close(); return; }
+    clearTimeout(timers[inputId]);
+    if (v.length < 2 || /^[\d\s.,-]+$/.test(v)) { items = []; close(); return; }
+    const mine = ++seq;
+    timers[inputId] = setTimeout(async () => {
+      try {
+        const data = await (await fetch("/stops?limit=10&q=" + encodeURIComponent(v))).json();
+        if (mine !== seq) return;                                      // an older answer arrived late
+        items = data; active = -1; paint();
+      } catch (e) { /* suggestions are optional */ }
+    }, 220);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!items.length) return;
+      e.preventDefault();
+      active = (active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      paint();
+      const el = list.children[active]; if (el) el.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter" && items.length && !list.hidden) {
+      e.preventDefault(); choose(items[active >= 0 ? active : 0]);
+    } else if (e.key === "Escape") { close(); }
+  });
+  input.addEventListener("focus", () => { if (items.length) { list.hidden = false; } });
+  input.addEventListener("blur", close);
+}
+wireSearch("from", (s) => { setPoint("from", s.lat, s.lon, `${s.name} [${s.stop_id}]`); map.panTo([s.lat, s.lon]); });
+wireSearch("to", (s) => { setPoint("to", s.lat, s.lon, `${s.name} [${s.stop_id}]`); map.panTo([s.lat, s.lon]); });
+
+async function resolve(which) {
+  const v = $("#" + which).value.trim();
+  if (!v) return false;
+  if (known[v]) { setPoint(which, known[v].lat, known[v].lon, v); return true; }
+  const m = v.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
+  if (m) { setPoint(which, +m[1], +m[2], v); return true; }
+  if (pins[which] && pins[which].label === v) return true;
+  const data = await (await fetch("/stops?limit=1&q=" + encodeURIComponent(v))).json();
+  if (data.length) { const s = data[0]; setPoint(which, s.lat, s.lon, `${s.name} [${s.stop_id}]`); return true; }
+  return false;
+}
+
+$("#swap").onclick = () => {
+  const a = pins.from, b = pins.to;
+  if (a) setPoint("to", a.lat, a.lon, a.label);
+  if (b) setPoint("from", b.lat, b.lon, b.label);
+  if (!b) { $("#from").value = ""; pins.from = null; if (pinMarkers.from) { map.removeLayer(pinMarkers.from); pinMarkers.from = null; } }
+};
+function setWhen(v) {
+  $("#when").value = v;
+  $("#when-now").classList.toggle("on", v === "now");
+  $("#when-at").classList.toggle("on", v === "at");
+  $("#time").style.display = v === "at" ? "" : "none";
+}
+$("#when-now").onclick = () => setWhen("now");
+$("#when-at").onclick = () => setWhen("at");
+
+// ---------------------------------------------------------------- planning
+let lastData = null, selected = 0;
+
+function routeBadge(route, color) {
+  const m = /^(.*?)[\s_-]*(UP|DOWN)$/i.exec(route || "");
+  const kids = m && m[1] ? [m[1], h("span", { class: "dir" }, m[2].toUpperCase())] : [route];
+  return h("span", { class: "badge", title: route, style: color ? `background:${color}` : "" }, kids);
+}
+
+// tooltip of a bus bubble: a function, so Leaflet builds the text when the mouse is over it (the ping age keeps counting)
+function busTip(route, vehicle, etaMin, pingAge) {
+  const t0 = performance.now();
+  return () => `${esc(route)} · ${esc(vehicle || "bus")}<br>${etaMin < 0.5 ? "arriving now" : "arrives in " + minutesText(etaMin)}` +
+    (pingAge === null || pingAge === undefined ? "" : `<br>last ping ${Math.round(pingAge + (performance.now() - t0) / 1000)} s ago`);
+}
+function esc(t) { return String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function vehText(b) { return b && b.vehicle ? b.vehicle : ""; }
+
+function minutesText(m) { return m < 0.5 ? "arriving" : `${Math.round(m)} min`; }
+const etaLabel = (src) => ({ model: "AI ETA", history_partial: "history ETA, partly speed", speed: "speed guess" }[src] || "history ETA");
+const awayText = (n) => n === 0 ? "at the stop" : n === 1 ? "next stop" : `${n} stops away`;
+const rangeText = (r) => `${r[0] < 30 ? 0 : Math.round(r[0] / 60)}–${Math.round(r[1] / 60)} min`;
+
+function liveLine(leg) {
+  if (!LIVE_ON || !leg.live_buses) return null;
+  if (!leg.live_buses.length) return h("div", { class: "live" }, h("span", { class: "none" }, `No live ${leg.route} bus found heading to this stop right now`));
+  const first = leg.live_buses[0];
+  return h("div", { class: "live" },
+    h("span", {}, "Live: "), h("b", {}, `${leg.route} ${first.eta_min < 0.5 ? "arriving now" : "in " + minutesText(first.eta_min)}`),
+    h("span", { class: "meta" }, ` (${awayText(first.stops_away)}`),
+    h("span", { class: "meta" }, ", " + etaLabel(first.eta_source)),
+    first.vehicle ? h("span", { class: "meta" }, " · ") : null,
+    first.vehicle ? h("span", { class: "veh", title: "vehicle number" }, first.vehicle) : null,
+    h("span", { class: "meta" }, ")"),
+    leg.live_buses.length > 1 ? h("div", { class: "chips" },
+      leg.live_buses.slice(1).map((b) => h("span", { class: "chip" + (b.standing ? " stand" : ""), title: vehText(b) }, minutesText(b.eta_min), b.vehicle ? " · " : "", b.vehicle ? h("span", { class: "veh" }, b.vehicle) : null))) : null);
+}
+
+function optionCard(opt, i, live) {
+  const conf = { high: "good", medium: "mid", low: "low" }[opt.confidence] || "";
+  const tags = [
+    h("span", { class: `tag ${conf}`, title: `${Math.round(opt.data_share * 100)}% of the ride time comes from collected data` }, `${opt.confidence} confidence`),
+  ];
+  if (live && live.applied) tags.push(h("span", { class: "tag good", title: "Ride times scaled by current traffic" }, `traffic x${live.network_factor}`));
+  const legs = opt.legs.map((leg) => {
+    if (leg.type === "walk") {
+      return h("li", { class: "leg walk" }, h("span", {}, "Walk"),
+        h("span", {}, `${Math.max(1, Math.round(leg.minutes))} min ${leg.what.replace("walk ", "")}${leg.to && leg.what !== "walk to destination" ? ": " + leg.to : ""}`));
+    }
+    return h("li", { class: "leg" },
+      routeBadge(leg.route, BUS_COLORS[opt.legs.filter((l) => l.type === "bus").indexOf(leg) % BUS_COLORS.length]),
+      h("div", {},
+        h("div", { class: "route" }, `${leg.from} → ${leg.to}`),
+        h("div", { class: "meta" }, `${leg.stops} stops · ride about ${Math.round(leg.ride_min)} min · wait about ${Math.round(leg.wait_min)} min `,
+          leg.wait_source === "live" ? h("span", {}, "(next live bus", leg.next_vehicle ? " " : "", leg.next_vehicle ? h("span", { class: "veh" }, leg.next_vehicle) : null, ")") : "(timetable average)"),
+        leg.description ? h("div", { class: "meta" }, leg.description) : null,
+        liveLine(leg)));
+  });
+  return h("div", { class: "opt" + (i === selected ? " sel" : ""), onclick: () => selectOption(i) },
+    h("div", { class: "opt-head" },
+      h("span", { class: "opt-time num" }, String(Math.round(opt.total_min)), h("small", {}, "min")),
+      h("span", { class: "opt-sub num" }, `arrive ${opt.arrive} · ${opt.transfers === 0 ? "direct" : opt.transfers + " change" + (opt.transfers > 1 ? "s" : "")}`),
+      h("span", { class: "tags" }, tags)),
+    opt.quiet_hour_min !== undefined ? h("div", { class: "meta quiet" },
+      opt.slower_than_quiet_min >= 1
+        ? `Usually about ${Math.round(opt.quiet_hour_min)} min at a quieter time (${opt.quiet_hour_bucket}), so about ${Math.round(opt.slower_than_quiet_min)} min slower now`
+        : `This is already about as quick as it gets (quietest time: ${opt.quiet_hour_bucket})`) : null,
+    h("ul", { class: "legs" }, legs));
+}
+
+function renderResults() {
+  const box = $("#results");
+  box.replaceChildren();
+  const d = lastData;
+  if (!d.options.length) {
+    box.append(h("div", { class: "msg" }, "No bus route found between these points within 2 changes. Try moving a pin closer to a main road, or another time of day."));
+    return;
+  }
+  box.append(h("div", { class: "hint", style: "margin:0 0 8px" }, `${d.options.length} option${d.options.length > 1 ? "s" : ""} · leaving ${d.depart} · ${d.bucket.replace("_", " ")} traffic pattern`));
+  d.options.forEach((o, i) => box.append(optionCard(o, i, d.live)));
+  if (d.live && !d.live.applied && d.live.reason && LIVE_ON) box.append(h("div", { class: "hint" }, `Live traffic not used: ${d.live.reason}.`));
+}
+
+function selectOption(i) {
+  selected = i;
+  renderResults();
+  drawOption(lastData.options[i]);
+}
+
+// bus bubbles of one option; also used by the live refresh (does not move the map)
+function drawBuses(opt) {
+  const items = [];
+  for (const leg of opt.legs) {
+    if (leg.type !== "bus") continue;
+    for (const b of leg.live_buses || []) {
+      items.push({ key: `${leg.route}|${b.vehicle || b.lat}`, lat: b.lat, lon: b.lon, label: leg.route,
+        tip: busTip(leg.route, b.vehicle, b.eta_min, b.ping_age_s) });
+    }
+  }
+  busMgr.sync(items);
+  return items.map((it) => [it.lat, it.lon]);
+}
+
+function drawOption(opt) {
+  drawLayer.clearLayers();
+  const bounds = [];
+  let bi = 0;
+  for (const leg of opt.legs) {
+    const pts = leg.path || [];
+    pts.forEach((p) => bounds.push(p));
+    if (leg.type === "walk") {
+      L.polyline(pts, { color: "#68716b", weight: 3, dashArray: "2 7", opacity: 0.9 }).addTo(drawLayer);
+    } else {
+      const col = BUS_COLORS[bi++ % BUS_COLORS.length];
+      L.polyline(pts, { color: col, weight: 5, opacity: 0.85 }).addTo(drawLayer);
+      if (pts.length) {
+        L.circleMarker(pts[0], { radius: 6, color: "#fff", weight: 2, fillColor: col, fillOpacity: 1 })
+          .bindTooltip(`Board ${leg.route}: ${leg.from}`).addTo(drawLayer);
+        L.circleMarker(pts[pts.length - 1], { radius: 6, color: "#fff", weight: 2, fillColor: col, fillOpacity: 1 })
+          .bindTooltip(`Get off: ${leg.to}`).addTo(drawLayer);
+      }
+    }
+  }
+  drawBuses(opt).forEach((p) => bounds.push(p));
+  if (pins.from) bounds.push([pins.from.lat, pins.from.lon]);
+  if (pins.to) bounds.push([pins.to.lat, pins.to.lon]);
+  if (bounds.length) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
+}
+
+$("#go").onclick = async () => {
+  const box = $("#results");
+  const btn = $("#go");
+  btn.disabled = true;
+  box.replaceChildren(h("div", { class: "msg" }, "Looking for buses..."));
+  try {
+    const okA = await resolve("from"), okB = await resolve("to");
+    if (!okA || !okB) {
+      box.replaceChildren(h("div", { class: "msg err" }, "Could not find " + (!okA ? "the start" : "the destination") + ". Pick a stop from the list, type coordinates, or click the map."));
+      return;
+    }
+    const q = new URLSearchParams({
+      from_lat: pins.from.lat, from_lon: pins.from.lon, to_lat: pins.to.lat, to_lon: pins.to.lon,
+      depart: $("#when").value === "at" ? $("#time").value || "09:30" : "now",
+    });
+    const r = await fetch("/plan?" + q);
+    if (!r.ok) {
+      let msg = "Something went wrong.";
+      try { const j = await r.json(); msg = typeof j.detail === "string" ? j.detail : "Check that both points are in Delhi or the region around it."; } catch (e) { /* keep default */ }
+      box.replaceChildren(h("div", { class: "msg err" }, msg));
+      return;
+    }
+    lastData = await r.json();
+    selected = 0;
+    renderResults();
+    if (lastData.options.length) drawOption(lastData.options[0]);
+    startPlanLive();
+  } catch (e) {
+    box.replaceChildren(h("div", { class: "msg err" }, "Could not reach the server."));
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+// ---------------------------------------------------------------- live refresh of planned journeys
+let planTimer = null;
+async function refreshPlanLive() {
+  if (!lastData || !LIVE_ON || document.hidden) return;
+  const keys = new Map();
+  for (const o of lastData.options) for (const l of o.legs) {
+    if (l.type === "bus" && l.live_buses !== undefined && l.from_stop_id != null && l.route_id != null) keys.set(l.from_stop_id + "|" + l.route_id, [l.from_stop_id, l.route_id]);
+  }
+  if (!keys.size) return;
+  const ids = [...keys.keys()];
+  try {
+    const res = await Promise.all(ids.map((k) => fetch(`/live/stop?stop_id=${keys.get(k)[0]}&route_id=${keys.get(k)[1]}&max_buses=3`).then((r) => r.json())));
+    const by = new Map(ids.map((k, i) => [k, res[i].buses || []]));
+    for (const o of lastData.options) for (const l of o.legs) {
+      const k = l.from_stop_id + "|" + l.route_id;
+      if (l.type === "bus" && by.has(k)) l.live_buses = by.get(k);
+    }
+    if ($("#pane-plan").classList.contains("active")) {
+      renderResults();
+      drawBuses(lastData.options[selected]);
+    }
+  } catch (e) { /* keep what is on screen, try again next time */ }
+}
+function startPlanLive() {
+  clearInterval(planTimer);
+  planTimer = setInterval(refreshPlanLive, 15000);
+}
+
+// ---------------------------------------------------------------- stop board
+let boardStop = null, boardTimer = null;
+wireSearch("bstop", (s) => { boardStop = s; loadBoard(true); });
+
+async function loadBoard(fly) {
+  const box = $("#board");
+  if (!boardStop) return;
+  try {
+    const d = await (await fetch("/live/stop?stop_id=" + boardStop.stop_id)).json();
+    box.replaceChildren();
+    if (fly) busMgr.clear();
+    const busItems = [];
+    drawLayer.clearLayers();
+    L.circleMarker([d.stop.lat, d.stop.lon], { radius: 8, color: "#fff", weight: 2, fillColor: "#12654a", fillOpacity: 1 })
+      .bindTooltip(d.stop.name).addTo(drawLayer);
+    if (fly) map.setView([d.stop.lat, d.stop.lon], 15);
+    box.append(h("div", { class: "route", style: "font-weight:600" }, d.stop.name),
+      h("div", { class: "meta hint", style: "margin:0 0 6px" }, `${d.stop.routes} route${d.stop.routes === 1 ? "" : "s"} serve${d.stop.routes === 1 ? "s" : ""} this stop`));
+    if (!d.live) { busMgr.clear(); box.append(h("div", { class: "msg" }, "Live data is not running, so arrivals cannot be shown.")); return; }
+    if (!d.buses.length) { busMgr.clear(); box.append(h("div", { class: "msg" }, "No buses heading to this stop right now.")); return; }
+    for (const b of d.buses) {
+      box.append(h("div", { class: "board-row" },
+        routeBadge(b.route),
+        h("div", {}, h("div", { class: "desc" }, b.description || "", b.direction_certain === false ? h("span", { class: "meta", title: "The direction of this bus was guessed" }, " (direction guessed)") : null),
+          b.vehicle ? h("div", { class: "meta" }, "Bus ", h("span", { class: "veh" }, b.vehicle), " · " + etaLabel(b.eta_source)) : null,
+          b.range_s ? h("div", { class: "meta", title: "10–90% range: the real time should fall inside it about 8 times out of 10" },
+            `range ${rangeText(b.range_s)}` + (b.history_eta_s !== null && b.history_eta_s !== undefined ? ` · history says ${minutesText(b.history_eta_s / 60)}` : "")) : null,
+          h("div", { class: "meta" }, `${awayText(b.stops_away)} · ${b.remaining_m} m${b.standing ? " · standing" : ""} · seen ${b.ping_age_s}s ago`)),
+        h("div", { class: "eta num" }, b.eta_min < 0.5 ? "now" : String(Math.round(b.eta_min)), b.eta_min < 0.5 ? null : h("small", {}, " min"))));
+      busItems.push({ key: `${b.route}|${b.vehicle || b.lat}`, lat: b.lat, lon: b.lon, label: b.route,
+        tip: busTip(b.route, b.vehicle, b.eta_min, b.ping_age_s) });
+    }
+    busMgr.sync(busItems);
+  } catch (e) {
+    box.replaceChildren(h("div", { class: "msg err" }, "Could not load live buses."));
+  }
+}
+
+// ---------------------------------------------------------------- tabs
+function showTab(name) {
+  for (const t of ["plan", "board"]) {
+    $("#tab-" + t).classList.toggle("active", t === name);
+    $("#pane-" + t).classList.toggle("active", t === name);
+  }
+  clearInterval(boardTimer);
+  clearInterval(planTimer);
+  drawLayer.clearLayers();
+  busMgr.clear();
+  if (name === "board") {
+    setPick(null);
+    boardTimer = setInterval(() => loadBoard(false), 15000);
+    loadBoard(true);
+  } else if (lastData && lastData.options.length) {
+    drawOption(lastData.options[selected]);
+    startPlanLive();
+  }
+}
+$("#tab-plan").onclick = () => showTab("plan");
+$("#tab-board").onclick = () => showTab("board");
+
+// ---------------------------------------------------------------- live status, feed and countdown
+let FEED = null, lastSnap = null, lastPoll = 0, polling = false;
+
+function tickCountdown() {
+  const el = $("#cd");
+  if (!FEED) { el.hidden = true; return; }
+  el.hidden = false;
+  const left = FEED.next_in_s - (performance.now() - FEED.at) / 1000;
+  if (left > 0.5) {
+    el.className = "cd";
+    el.style.setProperty("--p", Math.max(0, Math.min(1, 1 - left / FEED.refresh_s)));
+    el.textContent = `next update in ${Math.ceil(left)} s`;
+  } else {
+    el.className = "cd busy";
+    el.textContent = "updating…";
+    if (performance.now() - lastPoll > 1500) refreshLive();           // ask again until the new round has started
+  }
+}
+setInterval(tickCountdown, 500);
+
+async function refreshLive() {
+  if (polling) return;
+  polling = true; lastPoll = performance.now();
+  const pill = $("#livepill"), chip = $("#feedchip"), un = $("#unres");
+  const set = (cls, text) => { pill.className = cls; $("#pilltext").textContent = text; };
+  try {
+    const s = await (await fetch("/live/status")).json();
+    LIVE_ON = !!s.enabled;
+    const m = s.model, f = s.feed, em = m.eta_model || {};
+    NOTES = [...(s.notes || [])];
+    if (s.reason) NOTES.push(s.reason);
+    if (f.note) NOTES.push(f.note);
+    if (f.last_error) NOTES.push("Feed problem: " + f.last_error);
+    if (em.error) NOTES.push(em.error);
+    setFoot();
+    if (!s.enabled) { set("", "live feed off"); chip.hidden = true; un.hidden = true; $("#aitext").textContent = ""; FEED = null; return; }
+    // which feed the buses come from; OTD is shown as the fallback when Transport Stack has problems
+    const src = String(f.source || "").replace(" (fallback)", "").replace(" demo", "");
+    chip.hidden = false;
+    chip.textContent = s.demo ? "DEMO · fake buses" : src + (f.fallback ? " · fallback" : "");
+    chip.className = "feedchip" + (s.demo || f.fallback ? " warn" : "");
+    chip.setAttribute("data-tip", f.fallback ? "The main feed (Transport Stack) had problems, so the buses now come from the OTD feed. The main feed is tried again every few rounds."
+                            : s.demo ? "Made-up buses, only to try the screens." : "Where the live bus positions come from.");
+    if (m.unresolved_buses > 0) {
+      const top = (m.unresolved_top_routes || []).map((t) => `${t.route_id} (${t.buses})`).join(", ");
+      un.hidden = false;
+      un.textContent = `· ${m.unresolved_buses.toLocaleString()} unresolved bus${m.unresolved_buses === 1 ? "" : "es"}`;
+      un.setAttribute("data-tip", `${m.unresolved_buses} live buses (${m.unresolved_routes} route ids) send a route id that is missing from the static GTFS, so they cannot be placed on any route and are left out of the stop board.` + (top ? ` Most common unknown route ids: ${top}.` : ""));
+    } else { un.hidden = true; }
+    $("#aitext").textContent = !em.loaded ? "· history ETA" : em.state === "on" ? "· AI ETA"
+      : `· AI ETA warming up${em.events_10min != null ? ` (${em.events_10min}/${em.warm_after_events})` : ""}`;
+    if (f.age_s === null) { set("warm", "waiting for first live data"); FEED = null; return; }
+    set(s.demo || (em.loaded && em.state !== "on") || f.fallback ? "warm" : "on", `${m.buses_live.toLocaleString()} buses`);
+    FEED = { next_in_s: f.next_in_s, refresh_s: f.refresh_s, at: performance.now() };
+    tickCountdown();
+    if (lastSnap !== null && f.snapshots !== lastSnap && !document.hidden) {          // new data arrived: refresh what is on screen
+      if ($("#pane-board").classList.contains("active")) loadBoard(false);
+      else refreshPlanLive();
+    }
+    lastSnap = f.snapshots;
+  } catch (e) { set("", "server not reachable"); chip.hidden = true; un.hidden = true; $("#aitext").textContent = ""; FEED = null; }
+  finally { polling = false; }
+}
+refreshLive();
+setInterval(refreshLive, 10000);
+showTab("board");   // the Stop board is the finished tab; the planner is the next step
+
+(async () => {
+  try {
+    const d = await (await fetch("/health")).json();
+    const n = (d.eta_days || []).length;
+    FOOT = `${d.network}. ${n ? `Ride times learned from ${n} day${n === 1 ? "" : "s"} of our collected bus positions` : "No history table loaded"}; the AI ETA is used once the live feed has warmed up. Times are estimates, not the timetable.`;
+    setFoot();
+  } catch (e) { /* footer is optional */ }
+})();
+</script>
+</body>
+</html>

@@ -147,6 +147,35 @@
     font-size: 12px; display: flex; align-items: center; justify-content: center;
     box-shadow: 0 0 0 1px rgba(0,0,0,.35);
   }
+
+  /* Buses tab */
+  .rt-head { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; }
+  .rt-head .t { font-weight: 650; font-size: 16px; }
+  .xbtn, .backbtn { border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 4px; padding: 2px 9px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .xbtn:hover, .backbtn:hover { background: #f1eee6; }
+  .rt-head .xbtn { margin-left: auto; }
+  .dirh { margin: 14px 0 2px; font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .dirh i { width: 18px; height: 4px; border-radius: 2px; display: inline-block; }
+  .brow { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 7px 6px; border-top: 1px solid var(--line); cursor: pointer; align-items: center; }
+  .brow:hover { background: #f1eee6; }
+  .brow .v { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 650; color: var(--green); }
+  .brow .m { color: var(--muted); font-size: 12.5px; }
+  .brow .e { font-weight: 650; text-align: right; }
+  .brow .e small { color: var(--muted); font-weight: 400; font-size: 12px; }
+  .rchips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .rchips button { border: 1px solid #a9cbbd; background: #eef6f2; color: var(--green-dark); border-radius: 3px; padding: 1px 7px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .rchips button:hover { background: #e0efe8; }
+  .kv { display: grid; grid-template-columns: 92px 1fr; gap: 3px 10px; margin: 10px 0 0; font-size: 13px; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+  .warnbox { margin-top: 8px; padding: 6px 9px; border: 1px solid #e3c496; background: #fbf3e4; color: #8a5a00; border-radius: 4px; font-size: 12.5px; }
+  .nrow { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 5px 0; border-top: 1px dashed var(--line); font-size: 13px; }
+  .nrow:first-child { border-top: 0; }
+  .nrow .e { font-weight: 650; text-align: right; } .nrow .e small { color: var(--muted); font-weight: 400; }
+  details.all { margin-top: 12px; font-size: 12.5px; } details.all summary { cursor: pointer; color: var(--green-dark); }
+  details.all table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  details.all td { padding: 2px 4px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+  details.all td:first-child { color: var(--muted); width: 42%; }
+  .gm { color: var(--green-dark); }
   .busmark {
     background: var(--ink); color: #fff; font-size: 11px; font-weight: 650; padding: 1px 5px; border-radius: 3px;
     border: 1px solid #fff; white-space: nowrap; width: auto !important; height: auto !important;
@@ -169,11 +198,18 @@
 <main>
   <aside>
     <div class="tabs">
-      <button id="tab-plan" class="active">Plan a trip</button>
+      <button id="tab-buses" class="active">Buses</button>
+      <button id="tab-plan">Plan a trip</button>
       <button id="tab-board">Stop board</button>
     </div>
 
-    <section id="pane-plan" class="pane active">
+    <section id="pane-buses" class="pane active">
+      <label class="f" for="bsearch">Route</label>
+      <div class="ac"><input id="bsearch" type="text" autocomplete="off" spellcheck="false" placeholder="Route number, e.g. 764UP"><div class="ac-list" hidden></div></div>
+      <div id="bview"></div>
+    </section>
+
+    <section id="pane-plan" class="pane">
       <label class="f" for="from">From</label>
       <div class="row">
         <div class="ac"><input id="from" type="text" autocomplete="off" spellcheck="false" placeholder="Stop name, or lat, lon"><div class="ac-list" hidden></div></div>
@@ -275,8 +311,11 @@ const busMgr = {
       if (!e) {
         const marker = L.marker([it.lat, it.lon], { icon: L.divIcon({ className: "busmark", html: it.label, iconSize: null }) })
           .bindTooltip(it.tip).addTo(busLayer);
-        this.m.set(it.key, { marker, raf: 0 });
+        const rec = { marker, raf: 0, item: it };
+        marker.on("click", () => { if (rec.item.click) rec.item.click(); });
+        this.m.set(it.key, rec);
       } else {
+        e.item = it;
         e.marker.setTooltipContent(it.tip);
         this.move(e, it.lat, it.lon);
       }
@@ -341,7 +380,7 @@ function setPick(which) {
 }
 
 map.on("click", (e) => {
-  if ($("#pane-board").classList.contains("active")) return;
+  if (!$("#pane-plan").classList.contains("active")) return;
   const lat = +e.latlng.lat.toFixed(5), lon = +e.latlng.lng.toFixed(5);
   const which = pickTarget || (!pins.from ? "from" : "to");
   setPoint(which, lat, lon, `${lat}, ${lon}`);
@@ -353,31 +392,31 @@ $("#pick-to").onclick = () => setPick("to");
 // ---------------------------------------------------------------- stop search
 const known = {}; // "Name [id]" -> stop
 let timers = {};
-function wireSearch(inputId, onPick) {
+function wireSearch(inputId, onPick, opt = {}) {
   const input = $("#" + inputId), list = $(".ac-list", input.parentElement);
   let items = [], active = -1, seq = 0;
   const close = () => { list.hidden = true; active = -1; };
   const choose = (st) => {
-    const label = `${st.name} [${st.stop_id}]`;
+    const label = opt.label ? opt.label(st) : `${st.name} [${st.stop_id}]`;
     known[label] = st; input.value = label; items = []; close(); onPick(st);
   };
   const paint = () => {
     list.replaceChildren(...items.map((st, i) => h("div", {
       class: "ac-item" + (i === active ? " act" : ""),
       onmousedown: (e) => { e.preventDefault(); choose(st); },       // mousedown, so the input does not lose focus first
-    }, h("span", {}, st.name), h("span", { class: "ac-id" }, ` [${st.stop_id}]`),
-      h("span", { class: "ac-sub" }, ` · ${st.routes} route${st.routes === 1 ? "" : "s"}`))));
+    }, ...(opt.render ? opt.render(st) : [h("span", {}, st.name), h("span", { class: "ac-id" }, ` [${st.stop_id}]`),
+      h("span", { class: "ac-sub" }, ` · ${st.routes} route${st.routes === 1 ? "" : "s"}`)]))));
     list.hidden = !items.length;
   };
   input.addEventListener("input", () => {
     const v = input.value.trim();
     if (known[v]) { onPick(known[v]); close(); return; }
     clearTimeout(timers[inputId]);
-    if (v.length < 2 || /^[\d\s.,-]+$/.test(v)) { items = []; close(); return; }
+    if (opt.url ? v.length < 1 : (v.length < 2 || /^[\d\s.,-]+$/.test(v))) { items = []; close(); return; }
     const mine = ++seq;
     timers[inputId] = setTimeout(async () => {
       try {
-        const data = await (await fetch("/stops?limit=10&q=" + encodeURIComponent(v))).json();
+        const data = await (await fetch(opt.url ? opt.url(v) : "/stops?limit=10&q=" + encodeURIComponent(v))).json();
         if (mine !== seq) return;                                      // an older answer arrived late
         items = data; active = -1; paint();
       } catch (e) { /* suggestions are optional */ }
@@ -663,17 +702,235 @@ async function loadBoard(fly) {
   }
 }
 
+// ---------------------------------------------------------------- buses tab (all buses, one route, one bus)
+const enc = encodeURIComponent;
+async function getJSON(url) {
+  const r = await fetch(url);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || ("HTTP " + r.status));
+  return d;
+}
+map.createPane("dots").style.zIndex = 450;
+const canvasR = L.canvas({ pane: "dots", padding: 0.4 });
+const allLayer = L.layerGroup().addTo(map);
+const DOT = { ok: "#12654a", stale: "#9aa29d", unmatched: "#b86e12", sel: "#b3342b" };
+const DIR_COLORS = ["#12654a", "#2b5f9e", "#7a3b8c", "#a4531a"];
+const dotStyle = (r) => { const c = !r.matched ? DOT.unmatched : r.stale ? DOT.stale : DOT.ok;
+  return { radius: 4, color: "#fff", weight: 1, fillColor: c, fillOpacity: 0.9 }; };
+const dotTip = (r) => `${r.route || "not matched to a route"} · ${r.vehicle} · last ping ${r.ping_age_s} s ago`;
+
+const allMgr = {
+  m: new Map(),
+  sync(rows) {
+    const seen = new Set();
+    for (const r of rows) {
+      seen.add(r.vehicle);
+      let mk = this.m.get(r.vehicle);
+      const key = !r.matched ? "u" : r.stale ? "s" : "o";
+      if (!mk) {
+        mk = L.circleMarker([r.lat, r.lon], { renderer: canvasR, pane: "dots", ...dotStyle(r) });
+        mk.bindTooltip((layer) => dotTip(layer._row));
+        mk.on("click", () => { const v = mk._row.vehicle; selectBus(v, true); });
+        mk.addTo(allLayer); this.m.set(r.vehicle, mk); mk._key = key;
+      } else {
+        mk.setLatLng([r.lat, r.lon]);
+        if (mk._key !== key) { mk.setStyle(dotStyle(r)); mk._key = key; }
+      }
+      mk._row = r;
+    }
+    for (const [k, mk] of this.m) if (!seen.has(k)) { allLayer.removeLayer(mk); this.m.delete(k); }
+  },
+  clear() { allLayer.clearLayers(); this.m.clear(); },
+};
+
+let curRoute = null;          // {route_id, route}: filter to one route
+let curBus = null;            // vehicle key of the selected bus
+let busesTimer = null, busesSeq = 0, lastAll = null, lastRoute = null, lastBus = null, fitNext = false;
+const patCache = new Map();
+
+const fmtMin = (m) => (m === null || m === undefined ? "–" : m < 0.5 ? "due" : `${Math.round(m)} min`);
+const fmtRange = (r) => (r ? (r[1] < 60 ? "<1" : `${Math.round(r[0] / 60)}–${Math.round(r[1] / 60)}`) : "");
+const SRC = { model: "AI", history: "history", history_partial: "history (part)", speed: "speed guess" };
+
+wireSearch("bsearch", (r) => selectRoute(r), {
+  url: (v) => "/routes?limit=10&q=" + enc(v),
+  label: (r) => r.route,
+  render: (r) => [h("span", {}, r.route), h("span", { class: "ac-sub" },
+    ` · ${r.buses} bus${r.buses === 1 ? "" : "es"} now` + (r.directions.length ? " · " + r.directions.map((d) => "to " + d.headsign).join(" / ") : ""))],
+});
+
+function selectRoute(r) {
+  curRoute = { route_id: r.route_id, route: r.route }; curBus = null; fitNext = true;
+  $("#bsearch").value = r.route;
+  refreshBuses();
+}
+function clearRoute() { curRoute = null; curBus = null; $("#bsearch").value = ""; refreshBuses(); }
+function selectBus(v, pan) { curBus = v; fitNext = !!pan; refreshBuses(); }
+function backFromBus() { curBus = null; refreshBuses(); }
+
+async function patternLine(pid) {
+  if (!patCache.has(pid)) patCache.set(pid, await getJSON("/route/pattern?pattern=" + enc(pid)));
+  return patCache.get(pid);
+}
+
+function drawStops(stops, color, next) {
+  const nx = new Set(next || []);
+  for (const s of stops) {
+    L.circleMarker([s.lat, s.lon], { radius: nx.has(s.stop_id) ? 6 : 4, color, weight: 2, fillColor: nx.has(s.stop_id) ? "#b86e12" : "#fff", fillOpacity: 1 })
+      .bindTooltip(s.name).addTo(drawLayer);
+  }
+}
+
+async function refreshBuses() {
+  if (!$("#pane-buses").classList.contains("active")) return;
+  const seq = ++busesSeq;
+  let rd = null, all = null, bd = null, err = null;
+  try {
+    const jobs = [];
+    if (curRoute) jobs.push(getJSON("/route/detail?route_id=" + enc(curRoute.route_id)).then((d) => { rd = d; }));
+    else jobs.push(getJSON("/buses").then((d) => { all = d; }));
+    if (curBus) jobs.push(getJSON("/bus?vehicle=" + enc(curBus)).then((d) => { bd = d; }).catch((e) => { bd = { gone: true, vehicle: curBus, error: e.message }; }));
+    await Promise.all(jobs);
+    if (bd && !bd.gone && !curRoute && bd.pattern) await patternLine(bd.pattern).catch(() => {});
+  } catch (e) { err = e; }
+  if (seq !== busesSeq) return;                                // a newer request is already on its way
+  const box = $("#bview");
+  if (err) { box.replaceChildren(h("div", { class: "msg err" }, "Could not load buses: " + err.message)); return; }
+  lastAll = all; lastRoute = rd; lastBus = bd;
+
+  // ---- map
+  drawLayer.clearLayers();
+  const bounds = [];
+  if (rd) {
+    allMgr.clear();
+    rd.directions.forEach((d, i) => {
+      const hi = !bd || bd.gone || !bd.pattern || bd.pattern === d.pattern;
+      const col = DIR_COLORS[i % DIR_COLORS.length];
+      L.polyline(d.line, { color: col, weight: hi ? 5 : 3, opacity: hi ? 0.85 : 0.35 }).addTo(drawLayer);
+      d.line.forEach((q) => bounds.push(q));
+    });
+    rd.directions.forEach((d, i) => drawStops(d.stops, DIR_COLORS[i % DIR_COLORS.length], bd && !bd.gone && bd.pattern === d.pattern ? bd.next_stops.map((s) => s.stop_id) : []));
+    busMgr.sync(rd.buses.map((b) => ({ key: b.vehicle, lat: b.lat, lon: b.lon, label: rd.route, click: () => selectBus(b.vehicle, true),
+      tip: `${rd.route} · ${b.vehicle} · last ping ${b.ping_age_s} s ago` })));
+  } else {
+    busMgr.clear();
+    allMgr.sync(all.buses);
+    if (bd && !bd.gone && bd.pattern && patCache.has(bd.pattern)) {
+      const pl = patCache.get(bd.pattern);
+      L.polyline(pl.line, { color: DIR_COLORS[0], weight: 5, opacity: 0.85 }).addTo(drawLayer);
+      pl.line.forEach((q) => bounds.push(q));
+      drawStops(pl.stops, DIR_COLORS[0], bd.next_stops.map((s) => s.stop_id));
+    }
+  }
+  if (bd && !bd.gone) {
+    L.circleMarker([bd.lat, bd.lon], { radius: 11, color: DOT.sel, weight: 3, fill: false }).addTo(drawLayer);
+    if (fitNext) { map.setView([bd.lat, bd.lon], Math.max(map.getZoom(), 14)); fitNext = false; }
+  } else if (fitNext && bounds.length) { map.fitBounds(bounds, { padding: [30, 30] }); fitNext = false; }
+
+  // ---- side pane
+  box.replaceChildren(...(bd ? busPanel(bd, rd) : rd ? routePanel(rd) : overviewPanel(all)));
+}
+
+function overviewPanel(all) {
+  if (!all.live) return [h("div", { class: "msg" }, "Live data is not running, so no buses can be shown.")];
+  const cnt = new Map();
+  for (const b of all.buses) if (b.route) cnt.set(b.route, (cnt.get(b.route) || 0) + 1);
+  const top = [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 14);
+  return [
+    h("div", { class: "rt-head" }, h("span", { class: "t num" }, `${all.n_buses.toLocaleString()} buses on the map`)),
+    h("p", { class: "hint", style: "margin-top:0" }, "Click a bus to see its details, or type a route above to see only that route with its line and stops."
+      + (all.n_unresolved ? ` ${all.n_unresolved} bus${all.n_unresolved === 1 ? "" : "es"} (orange) cannot be matched to a route.` : "")),
+    top.length ? h("div", { class: "hint" }, "Routes with most buses:") : null,
+    h("div", { class: "rchips" }, top.map(([r, n]) => h("button", { onclick: () => selectRoute({ route_id: r, route: r }) }, `${r} (${n})`))),
+  ];
+}
+
+function busRow(b) {
+  const nxt = b.next_stop ? h("span", {}, "next: ", b.next_stop) : h("span", {}, "not matched to a direction");
+  return h("div", { class: "brow", onclick: () => selectBus(b.vehicle, true) },
+    h("div", {}, h("div", {}, h("span", { class: "v" }, b.vehicle), b.standing ? h("span", { class: "tag mid", style: "margin-left:6px" }, "standing") : null,
+      b.off_route ? h("span", { class: "tag low", style: "margin-left:6px" }, "off route") : null),
+      h("div", { class: "m" }, nxt, b.progress_pct !== null ? ` · ${b.progress_pct}% of route` : "", ` · seen ${b.ping_age_s}s ago`)),
+    h("div", { class: "e num" }, b.next_eta_min === null ? "" : fmtMin(b.next_eta_min)));
+}
+
+function routePanel(rd) {
+  const out = [h("div", { class: "rt-head" }, h("span", { class: "t" }, `Route ${rd.route}`),
+    h("span", { class: "hint", style: "margin:0" }, `${rd.n_buses} bus${rd.n_buses === 1 ? "" : "es"} now`),
+    h("button", { class: "xbtn", onclick: clearRoute }, "✕ All buses"))];
+  if (!rd.live) out.push(h("div", { class: "msg" }, "Live data is not running."));
+  if (!rd.n_buses && rd.live) out.push(h("div", { class: "msg" }, "No live bus on this route right now."));
+  const groups = new Map();
+  for (const b of rd.buses) { const k = b.pattern || "none"; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(b); }
+  rd.directions.forEach((d, i) => {
+    const bs = groups.get(d.pattern) || [];
+    out.push(h("div", { class: "dirh" }, h("i", { style: `background:${DIR_COLORS[i % DIR_COLORS.length]}` }), `towards ${d.headsign} · ${d.n_stops} stops · ${bs.length} bus${bs.length === 1 ? "" : "es"}`));
+    out.push(...bs.map(busRow));
+  });
+  const none = groups.get("none") || [];
+  if (none.length) { out.push(h("div", { class: "dirh" }, "direction not known")); out.push(...none.map(busRow)); }
+  out.push(h("p", { class: "hint" }, "The number on the right is the ETA to the bus's next stop. Click a bus for details."));
+  return out;
+}
+
+function busPanel(bd, rd) {
+  const back = h("button", { class: "backbtn", onclick: backFromBus }, rd ? `← Route ${rd.route}` : "← All buses");
+  if (bd.gone) return [h("div", { class: "rt-head" }, back), h("div", { class: "msg" }, `Bus ${bd.vehicle} is not in the live feed any more (${bd.error}).`)];
+  const rows = [];
+  const kv = (k, v) => { rows.push(h("dt", {}, k), h("dd", {}, v)); };
+  kv("Position", [`${bd.lat.toFixed(5)}, ${bd.lon.toFixed(5)} `, h("a", { class: "gm", href: bd.maps_url, target: "_blank", rel: "noopener" }, "[open in Google Maps]")]);
+  const sp = [bd.speed_calculated_kmh === null ? "calculated –" : `calculated ${bd.speed_calculated_kmh} km/h`];
+  if (bd.speed_reported_kmh !== null) sp.push(h("span", { title: bd.speed_note }, ` · feed reports ${bd.speed_reported_kmh} km/h (not used)`));
+  kv("Speed", sp);
+  kv("Last ping", `${bd.ping_age_s} s ago` + (bd.standing ? " · standing (moved < 15 m in 2 min)" : ""));
+  if (bd.bearing !== null) kv("Bearing", `${bd.bearing}°`);
+  if (bd.matched) {
+    kv("Progress", `${bd.progress_pct}% of the route · ${bd.from_line_m} m from the route line`);
+    kv("Direction by", bd.direction_by + (bd.direction_certain ? "" : " (a guess: the other direction fits almost as well)"));
+  }
+  kv("Trip id", bd.trip_id || "–");
+  kv("Route id", bd.feed_route_id || "–");
+  const out = [
+    h("div", { class: "rt-head" }, back),
+    h("div", { class: "rt-head", style: "margin-top:2px" },
+      bd.route ? h("span", { class: "badge" }, bd.route) : null,
+      h("span", { class: "veh" }, bd.vehicle),
+      h("span", { class: "hint", style: "margin:0" }, bd.description || "")),
+    h("dl", { class: "kv" }, rows),
+  ];
+  if (!bd.matched) out.push(h("div", { class: "warnbox" }, bd.why_unmatched));
+  if (bd.off_route) out.push(h("div", { class: "warnbox" }, "OFF-ROUTE: this bus is far from its route line, so its ETAs may be wrong."));
+  if (bd.next_stops.length) {
+    out.push(h("div", { class: "dirh", style: "margin-top:14px" }, "Next stops"));
+    out.push(...bd.next_stops.map((s) => h("div", { class: "nrow" },
+      h("span", {}, s.name),
+      h("span", { class: "e num" }, fmtMin(s.eta_min), s.range_s ? h("small", {}, ` (${fmtRange(s.range_s)})`) : null,
+        h("small", {}, ` · ${SRC[s.eta_source] || s.eta_source}`)))));
+    out.push(h("p", { class: "hint" }, bd.eta_note));
+  }
+  const fields = Object.entries(bd.fields);
+  out.push(h("details", { class: "all" }, h("summary", {}, `All fields from the feed (${fields.length})`),
+    h("table", {}, fields.map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", {}, v))))));
+  return out;
+}
+
 // ---------------------------------------------------------------- tabs
 function showTab(name) {
-  for (const t of ["plan", "board"]) {
+  for (const t of ["buses", "plan", "board"]) {
     $("#tab-" + t).classList.toggle("active", t === name);
     $("#pane-" + t).classList.toggle("active", t === name);
   }
   clearInterval(boardTimer);
   clearInterval(planTimer);
+  clearInterval(busesTimer);
   drawLayer.clearLayers();
   busMgr.clear();
-  if (name === "board") {
+  allMgr.clear();
+  if (name === "buses") {
+    setPick(null);
+    busesTimer = setInterval(refreshBuses, 15000);
+    refreshBuses();
+  } else if (name === "board") {
     setPick(null);
     boardTimer = setInterval(() => loadBoard(false), 15000);
     loadBoard(true);
@@ -682,6 +939,7 @@ function showTab(name) {
     startPlanLive();
   }
 }
+$("#tab-buses").onclick = () => showTab("buses");
 $("#tab-plan").onclick = () => showTab("plan");
 $("#tab-board").onclick = () => showTab("board");
 
@@ -747,6 +1005,7 @@ async function refreshLive() {
     tickCountdown();
     if (lastSnap !== null && f.snapshots !== lastSnap && !document.hidden) {          // new data arrived: refresh what is on screen
       if ($("#pane-board").classList.contains("active")) loadBoard(false);
+      else if ($("#pane-buses").classList.contains("active")) refreshBuses();
       else refreshPlanLive();
     }
     lastSnap = f.snapshots;
@@ -755,6 +1014,7 @@ async function refreshLive() {
 }
 refreshLive();
 setInterval(refreshLive, 10000);
+showTab("buses");
 
 (async () => {
   try {

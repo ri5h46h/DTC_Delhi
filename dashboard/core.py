@@ -233,6 +233,146 @@ class Dash:
                     return pat, max(between, 0) + 1
         return None, None
 
+    # ------------------------------------------------------------ all buses, routes, one bus (the TUI map, "r" key and bus panel)
+    def _bus(self, vehicle):
+        b = self.fleet.buses.get(str(vehicle).strip())
+        if b is None:
+            raise NotFound(f"bus {vehicle} is not in the live feed (any more)")
+        return b
+
+    def _routes_matching(self, q):
+        """route_ids whose short name (or id) fits q. Exact name first. Spaces are ignored: '764 up' finds 764UP."""
+        qq = "".join(str(q).lower().split())
+        if not qq:
+            return []
+        st = self.static
+        hits = [rid for rid, sn in st.routes.items() if qq in "".join(str(sn).lower().split()) or qq in str(rid).lower()]
+        hits.sort(key=lambda r: ("".join(str(st.routes[r]).lower().split()) != qq, len(str(st.routes[r])), str(st.routes[r])))
+        return hits
+
+    def search_routes(self, q, limit=10):
+        """Routes for the search box: [{route_id, route, buses, directions:[{pattern, headsign, stops}]}]."""
+        st, out = self.static, []
+        for rid in self._routes_matching(q)[:limit]:
+            pats = st.patterns.get(rid, [])
+            out.append({"route_id": rid, "route": st.label(rid), "buses": len(self.fleet.by_route.get(rid, [])),
+                        "directions": [{"pattern": f"{p.route_id}|{p.direction}", "headsign": p.headsign, "stops": len(p.stop_ids)} for p in pats]})
+        return out
+
+    def all_buses(self, route=None):
+        """Every bus in the feed, small rows for the map. route = route_id or short name: only that route.
+        'matched' False = the bus could not be linked to a route of the static GTFS (an 'unresolved' bus)."""
+        f, st = self.fleet, self.static
+        want = None
+        if route:
+            want = set(self._routes_matching(route)) if str(route) not in st.routes else {str(route)}
+            if not want:
+                raise NotFound(f"no route like {route}")
+        rows, unres = [], 0
+        for b in list(f.buses.values()):
+            if not b.route_id:
+                unres += 1
+            if want is not None and b.route_id not in want:
+                continue
+            age = f.age(b)
+            brg = b.row.get("position.bearing")
+            rows.append({"vehicle": b.key, "lat": round(b.lat, 5), "lon": round(b.lon, 5),
+                         "route": st.label(b.route_id) if b.route_id else None, "route_id": b.route_id,
+                         "matched": bool(b.route_id), "ping_age_s": _r(age), "stale": age > STALE_S,
+                         "bearing": None if brg in (None, "") else _r(ex.to_float(brg))})
+        return {"live": self.source is not None, "n_buses": len(f.buses), "n_unresolved": unres, "n_shown": len(rows),
+                "route": None if want is None else sorted(st.label(r) for r in want), "server_time": time.time(), "buses": rows}
+
+    def _next_stops(self, b, a, n=5):
+        """The next stops of a bus with their ETA, like the 'next stops' line of the TUI bus panel.
+        source: 'model' = AI ETA with a 10-90% range, 'history' = typical past times, 'speed' = distance / speed (rough)."""
+        f = self.fleet
+        pat = a.pat
+        k = min(int(np.searchsorted(pat.cum, a.prog - 1)), len(pat.names) - 1)
+        v, _ = f.speed(b)
+        out = []
+        for kk in range(k, min(k + n, len(pat.names))):
+            sid = pat.stop_ids[kk]
+            ai = f.ai_get(b, sid) if f.ai is not None else None
+            hh = f.eta_hist(pat, a.prog, kk, f.age(b)) if f.eta_mode == "history" else None
+            rng, share = None, None
+            if ai is not None:
+                eta, src, rng = ai[0], "model", [_r(ai[1]), _r(ai[2])]
+            elif hh is not None:
+                eta, src, share = hh[0], ("history" if hh[1] >= 0.5 else "history_partial"), round(float(hh[1]), 2)
+            else:
+                d = max(0.0, pat.cum[kk] - a.prog)
+                eta, src = max(0.0, d / v + ex.DWELL_S * max(0, kk - k) - f.age(b)), "speed"
+            out.append({"stop_id": sid, "name": pat.names[kk], "lat": round(float(pat.lat[kk]), 6), "lon": round(float(pat.lon[kk]), 6),
+                        "eta_s": _r(eta), "eta_min": round(eta / 60, 1), "eta_source": src, "range_s": rng, "data_share": share})
+        return out
+
+    def bus_detail(self, vehicle):
+        """Everything the TUI shows for the selected bus (panel + 'all fields')."""
+        f, st = self.fleet, self.static
+        b = self._bus(vehicle)
+        a = f.assignment(b)
+        calc, real = f._kmh(f.speed_calc(b)), (None if f.source_name == "otd" else f._kmh(f.speed_real(b)))
+        brg = b.row.get("position.bearing")
+        out = {"vehicle": b.key, "lat": b.lat, "lon": b.lon, "ping_age_s": _r(f.age(b)), "standing": self._standing(b),
+               "bearing": None if brg in (None, "") else _r(ex.to_float(brg)),
+               "route": st.label(b.route_id) if b.route_id else None, "route_id": b.route_id, "matched": bool(a),
+               "speed_calculated_kmh": None if calc is None else _r(calc), "speed_reported_kmh": None if real is None else _r(real),
+               "speed_note": "calculated from the last positions; the speed the feed reports is shown only for information and is not used",
+               "trip_id": b.row.get("trip.trip_id"), "feed_route_id": b.row.get("trip.route_id"),
+               "maps_url": ex.maps_url(b.lat, b.lon), "server_time": time.time(),
+               "fields": {str(k): ("" if v is None else str(v)) for k, v in b.row.items()}}
+        if not a:
+            out.update({"headsign": None, "description": None, "pattern": None, "progress_pct": None, "from_line_m": None,
+                        "direction_by": None, "off_route": False, "next_stops": [], "eta_note": None,
+                        "why_unmatched": "not matched to a static route/trip (route_id or trip_id missing or not in the GTFS)"})
+            return out
+        nxt = self._next_stops(b, a)
+        src = nxt[0]["eta_source"] if nxt else None
+        share = min([x["data_share"] for x in nxt if x["data_share"] is not None] or [None]) if nxt else None
+        note = {"model": "ETA by the AI model (range = 10-90%)",
+                "history": f"ETA from history ({100 * (share or 0):.0f}% of the next sections have data)",
+                "history_partial": f"ETA from history ({100 * (share or 0):.0f}% of the next sections have data)"}.get(src)
+        out.update({"headsign": a.pat.headsign, "description": f"towards {a.pat.headsign}", "pattern": f"{a.pat.route_id}|{a.pat.direction}",
+                    "progress_pct": _r(100 * a.prog / max(a.pat.total, 1)), "from_line_m": _r(a.perp),
+                    "direction_by": a.conf, "direction_certain": a.conf != "guess", "off_route": bool(a.perp > ex.OFF_ROUTE_M),
+                    "next_stops": nxt, "eta_note": note or "ETA from distance / speed (rough guess)"})
+        return out
+
+    def route_detail(self, route_id):
+        """One route (both directions): its lines, its stops and every live bus on it (the TUI 'r' view)."""
+        st, f = self.static, self.fleet
+        rid = str(route_id).strip()
+        if rid not in st.routes:
+            hit = self._routes_matching(rid)
+            if not hit:
+                raise NotFound(f"unknown route {route_id}")
+            rid = hit[0]
+        dirs = []
+        for p in st.patterns.get(rid, []):
+            pid = f"{p.route_id}|{p.direction}"
+            try:
+                dirs.append({k: v for k, v in self.route_pattern(pid).items() if k != "route"} | {"direction": p.direction, "n_stops": len(p.stop_ids)})
+            except NotFound:
+                continue
+        buses = []
+        for b in list(f.by_route.get(rid, [])):
+            a = f.assignment(b)
+            row = {"vehicle": b.key, "lat": round(b.lat, 5), "lon": round(b.lon, 5), "ping_age_s": _r(f.age(b)), "stale": f.age(b) > STALE_S,
+                   "standing": self._standing(b), "pattern": None, "headsign": None, "progress_pct": None, "next_stop": None,
+                   "next_eta_min": None, "next_eta_source": None, "direction_certain": None, "off_route": False}
+            if a:
+                nx = self._next_stops(b, a, n=1)
+                row.update({"pattern": f"{a.pat.route_id}|{a.pat.direction}", "headsign": a.pat.headsign,
+                            "progress_pct": _r(100 * a.prog / max(a.pat.total, 1)), "direction_certain": a.conf != "guess",
+                            "off_route": bool(a.perp > ex.OFF_ROUTE_M)})
+                if nx:
+                    row.update({"next_stop": nx[0]["name"], "next_eta_min": nx[0]["eta_min"], "next_eta_source": nx[0]["eta_source"]})
+            buses.append(row)
+        buses.sort(key=lambda r: (str(r["pattern"]), r["progress_pct"] if r["progress_pct"] is not None else -1))
+        return {"route_id": rid, "route": st.label(rid), "live": self.source is not None, "directions": dirs,
+                "buses": buses, "n_buses": len(buses), "server_time": time.time()}
+
     # ------------------------------------------------------------ route line for the map
     def route_pattern(self, pattern_id, max_points=500):
         try:

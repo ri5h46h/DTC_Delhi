@@ -115,6 +115,28 @@ def route_pattern(pattern: str = Query(..., description="'<route_id>|<direction>
     return _ask(dash().route_pattern, pattern)
 
 
+@app.get("/buses", summary="All live buses (small rows for the map)",
+         description="Every bus of the feed with position, route and ping age. route = route short name or route_id (e.g. 764UP): only that route. "
+                     "matched=false means the bus could not be linked to a route of the static GTFS.")
+def buses(route: Optional[str] = Query(None, description="route short name or route_id, e.g. 764UP")):
+    return _ask(dash().all_buses, route)
+
+
+@app.get("/bus", summary="One bus: route, direction, speed, progress, next stops with ETA, all feed fields")
+def bus(vehicle: str = Query(..., description="vehicle key as shown in /buses, e.g. DL1PC1042")):
+    return _ask(dash().bus_detail, vehicle)
+
+
+@app.get("/routes", summary="Search routes by name")
+def routes(q: str = Query(..., min_length=1, description="e.g. 764 or 764UP"), limit: int = Query(10, ge=1, le=30)):
+    return _ask(dash().search_routes, q, limit)
+
+
+@app.get("/route/detail", summary="One route: both directions with road line and stops, plus every live bus on it")
+def route_detail(route_id: str = Query(..., description="route_id or short name, e.g. 764UP")):
+    return _ask(dash().route_detail, route_id)
+
+
 @app.get("/plan", summary="Journey options between two points (used by the web page)")
 def plan(from_lat: float = Query(..., ge=AREA[0], le=AREA[1]), from_lon: float = Query(..., ge=AREA[2], le=AREA[3]),
          to_lat: float = Query(..., ge=AREA[0], le=AREA[1]), to_lon: float = Query(..., ge=AREA[2], le=AREA[3]),

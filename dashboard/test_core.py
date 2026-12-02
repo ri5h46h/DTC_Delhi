@@ -142,4 +142,39 @@ f.ai_warm_min = 1000
 check(d.traffic_factor()[0] is None, "traffic number: hidden while too few events")
 f.ai = None
 
+# ---- all buses, route view, one bus (the TUI map, "r" key and bus panel)
+ab = d.all_buses()
+check(ab["n_buses"] > 0 and ab["n_shown"] == ab["n_buses"] and ab["buses"][0]["vehicle"], f"all_buses: {ab['n_shown']} buses, all shown")
+check({"vehicle", "lat", "lon", "route", "matched", "ping_age_s", "stale"} <= set(ab["buses"][0]), "all_buses: row fields")
+one = d.all_buses("DL7")
+check(0 < one["n_shown"] < ab["n_shown"] and all(b["route"] == "DL7" for b in one["buses"]), f"all_buses(route): only that route ({one['n_shown']})")
+check(d.all_buses("dl 7")["n_shown"] == one["n_shown"], "all_buses: spaces and capital letters do not matter")
+sr = d.search_routes("dl7")
+check(sr and sr[0]["route"] == "DL7" and len(sr[0]["directions"]) == 2 and sr[0]["buses"] == one["n_shown"], "search_routes: name, 2 directions, bus count")
+check(d.search_routes("zzzz") == [], "search_routes: no match gives an empty list")
+rd = d.route_detail("DL7")
+check(len(rd["directions"]) == 2 and rd["n_buses"] == one["n_shown"] and all(len(x["line"]) >= 2 and x["stops"] for x in rd["directions"]), "route_detail: 2 directions with line and stops, all buses")
+check(rd["route_id"] == d.route_detail(rd["route_id"])["route_id"], "route_detail: route_id works as well as the name")
+check(all(b["pattern"] for b in rd["buses"]) and all(0 <= b["progress_pct"] <= 100 for b in rd["buses"]), "route_detail: every bus has a direction and a progress")
+pr = [b["progress_pct"] for b in rd["buses"] if b["pattern"] == rd["buses"][0]["pattern"]]
+check(pr == sorted(pr), "route_detail: buses of one direction are in driving order")
+bd = d.bus_detail(rd["buses"][0]["vehicle"])
+check(bd["matched"] and bd["route"] == "DL7" and bd["headsign"] and bd["pattern"] in {x["pattern"] for x in rd["directions"]}, "bus_detail: route, headsign, pattern")
+check(len(bd["next_stops"]) == 5 and bd["next_stops"][0]["eta_s"] <= bd["next_stops"][-1]["eta_s"], "bus_detail: 5 next stops, ETAs go up")
+check(bd["from_line_m"] is not None and not bd["off_route"] and bd["direction_by"], "bus_detail: progress, distance to line, direction by")
+check(bd["fields"] and all(isinstance(v, str) for v in bd["fields"].values()), "bus_detail: all feed fields as text")
+check(bd["maps_url"].startswith("https://www.google.com/maps"), "bus_detail: Google Maps link")
+for fn, what in ((lambda: d.all_buses("zzzz"), "unknown route in all_buses"), (lambda: d.bus_detail("nope"), "unknown bus"), (lambda: d.route_detail("zzz"), "unknown route")):
+    try:
+        fn(); check(False, what + " must raise")
+    except core.NotFound:
+        check(True, what + " -> NotFound")
+# an unmatched bus (route not in the GTFS) must still give a panel
+_b = next(iter(f.buses.values())); _rid = _b.route_id
+_b.route_id = None; _b.assigned = False; _b.assign = None
+ub = d.bus_detail(_b.key)
+check(not ub["matched"] and ub["why_unmatched"] and ub["next_stops"] == [] and ub["fields"], "bus_detail: bus without a route still gives a panel")
+check(d.all_buses()["n_unresolved"] >= 1, "all_buses: unresolved buses are counted")
+_b.route_id = _rid; _b.assigned = False
+
 print(f"\nAll {ok} checks passed.")

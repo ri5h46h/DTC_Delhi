@@ -1,17 +1,24 @@
-# Dashboard (version 1: stop board + journey planner)
+# Dashboard (version 1: bus map, stop board, journey planner)
 
 A small web dashboard on top of our own parts. Nothing in `explorer/` or `eta/` is changed.
-Monitoring and analytics screens come later.
+The features of the terminal explorer are moved here one by one. Monitoring and analytics screens come later.
 
 | Part | File | What it does |
 |---|---|---|
 | Engine | `core.py` | Uses the explorer (road shapes, history table, AI ETA, feed with fallback). Gives the stop board, the traffic number and the feed status as plain data, in the same JSON shapes as the hackathon API |
 | Planner | `planner.py` | Journey search (walk, bus, transfer, walk): up to 3 options, fewest minutes first |
 | Bus gaps | `build_headways.py` | Makes a small table `data/headways.csv.gz` (buses per hour per route) from our collected runs. Used for the wait when no live bus is known |
-| API | `app.py` | FastAPI wrapper: `/live/stop`, `/stops`, `/stops/near`, `/route/pattern`, `/plan`, `/journeys`, `/live/status`, `/health`, docs at `/docs` |
-| Page | `web/index.html` | The hackathon page (same look), Leaflet map, tabs: Plan a trip and Stop board |
+| API | `app.py` | FastAPI wrapper: `/buses`, `/bus`, `/routes`, `/route/detail`, `/live/stop`, `/stops`, `/stops/near`, `/route/pattern`, `/plan`, `/journeys`, `/live/status`, `/health`, docs at `/docs` |
+| Page | `web/index.html` | The hackathon page (same look), Leaflet map, tabs: Buses (opens first), Plan a trip, Stop board |
 | Start | `run.py` | `--demo`, `--no-ai`, `--using-otd`, `--no-shapes`, `--gtfs`, `--models`, `--eta-table`, `--headways`, `--refresh`, `--port` |
-| Tests | `test_core.py`, `test_planner.py` | 39 and 41 checks in demo mode |
+| Tests | `test_core.py`, `test_planner.py` | 59 and 41 checks in demo mode |
+
+## Buses tab (like the map, `r` key and bus panel of the terminal explorer)
+
+- Opens first: every bus of the feed as a dot (green = matched to a route, orange = cannot be matched, grey = last ping older than 5 min). Hover shows route, vehicle and ping age.
+- Type a route (e.g. `764UP`, spaces and capital letters do not matter): only that route stays on the map, with its road line (one colour per direction), all its stops, and its buses with the route number. The side pane lists the buses per direction in driving order with progress and the ETA to their next stop. `✕ All buses` goes back.
+- Click any bus (on the map or in the list): the side pane shows what the terminal's bus panel shows: route and direction, position with a Google Maps link, calculated speed (the speed the feed reports is shown only for information), last ping, progress along the route, distance to the route line, how the direction was found, OFF-ROUTE warning, trip id, route id, the next 5 stops with ETA (AI range when the AI is warm), and a fold-out list of all feed fields. The bus's route line and stops are drawn and its next stops are marked orange.
+- Refreshes with every new feed update.
 
 ## How the planner works (short)
 

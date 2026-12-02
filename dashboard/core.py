@@ -320,7 +320,7 @@ class Dash:
                "speed_calculated_kmh": None if calc is None else _r(calc), "speed_reported_kmh": None if real is None else _r(real),
                "speed_note": "calculated from the last positions; the speed the feed reports is shown only for information and is not used",
                "trip_id": b.row.get("trip.trip_id"), "feed_route_id": b.row.get("trip.route_id"),
-               "maps_url": ex.maps_url(b.lat, b.lon), "server_time": time.time(),
+               "server_time": time.time(),
                "fields": {str(k): ("" if v is None else str(v)) for k, v in b.row.items()}}
         if not a:
             out.update({"headsign": None, "description": None, "pattern": None, "progress_pct": None, "from_line_m": None,

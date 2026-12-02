@@ -17,7 +17,8 @@ The features of the terminal explorer are moved here one by one. Monitoring and 
 
 - Opens first: every bus of the feed as a dot (green = matched to a route, orange = cannot be matched, grey = last ping older than 5 min). Hover shows route, vehicle and ping age.
 - Type a route (e.g. `764UP`, spaces and capital letters do not matter): only that route stays on the map, with its road line (one colour per direction), all its stops, and its buses with the route number. The side pane lists the buses per direction in driving order with progress and the ETA to their next stop. `✕ All buses` goes back.
-- Click any bus (on the map or in the list): the side pane shows what the terminal's bus panel shows: route and direction, position with a Google Maps link, calculated speed (the speed the feed reports is shown only for information), last ping, progress along the route, distance to the route line, how the direction was found, OFF-ROUTE warning, trip id, route id, the next 5 stops with ETA (AI range when the AI is warm), and a fold-out list of all feed fields. The bus's route line and stops are drawn and its next stops are marked orange.
+- Click any bus (on the map or in the list): the dot becomes a red bubble that glides to its new place on every update (all other dots glide too). In a route view the clicked bubble turns red. Hover a stop to see its name.
+- The side pane shows what the terminal's bus panel shows: route and direction, position, calculated speed (the speed the feed reports is shown only for information), last ping, progress along the route, distance to the route line, how the direction was found, OFF-ROUTE warning, trip id, route id, the next 5 stops with ETA (AI range when the AI is warm), and a fold-out list of all feed fields. The bus's route line and stops are drawn and its next stops are marked orange.
 - Refreshes with every new feed update.
 
 ## How the planner works (short)

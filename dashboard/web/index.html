@@ -175,11 +175,11 @@
   details.all table { width: 100%; border-collapse: collapse; margin-top: 6px; }
   details.all td { padding: 2px 4px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
   details.all td:first-child { color: var(--muted); width: 42%; }
-  .gm { color: var(--green-dark); }
   .busmark {
     background: var(--ink); color: #fff; font-size: 11px; font-weight: 650; padding: 1px 5px; border-radius: 3px;
     border: 1px solid #fff; white-space: nowrap; width: auto !important; height: auto !important;
   }
+  .busmark.sel { background: var(--red); border: 2px solid #fff; box-shadow: 0 0 0 2px var(--red), 0 2px 8px rgba(0,0,0,.35); font-size: 12.5px; padding: 2px 7px; }
 
   @media (max-width: 820px) {
     main { grid-template-columns: 1fr; grid-template-rows: 44vh auto; }
@@ -309,13 +309,16 @@ const busMgr = {
       seen.add(it.key);
       const e = this.m.get(it.key);
       if (!e) {
-        const marker = L.marker([it.lat, it.lon], { icon: L.divIcon({ className: "busmark", html: it.label, iconSize: null }) })
+        const marker = L.marker([it.lat, it.lon], { icon: L.divIcon({ className: "busmark" + (it.sel ? " sel" : ""), html: it.label, iconSize: null }), zIndexOffset: it.sel ? 1000 : 0 })
           .bindTooltip(it.tip).addTo(busLayer);
         const rec = { marker, raf: 0, item: it };
         marker.on("click", () => { if (rec.item.click) rec.item.click(); });
         this.m.set(it.key, rec);
       } else {
         e.item = it;
+        const el = e.marker.getElement();
+        if (el) el.classList.toggle("sel", !!it.sel);
+        e.marker.setZIndexOffset(it.sel ? 1000 : 0);
         e.marker.setTooltipContent(it.tip);
         this.move(e, it.lat, it.lon);
       }
@@ -711,18 +714,20 @@ async function getJSON(url) {
   return d;
 }
 map.createPane("dots").style.zIndex = 450;
+map.createPane("stops").style.zIndex = 460;        // above the dots layer, otherwise its canvas takes the mouse and the stop names do not show
 const canvasR = L.canvas({ pane: "dots", padding: 0.4 });
 const allLayer = L.layerGroup().addTo(map);
-const DOT = { ok: "#12654a", stale: "#9aa29d", unmatched: "#b86e12", sel: "#b3342b" };
+const DOT = { ok: "#12654a", stale: "#9aa29d", unmatched: "#b86e12" };
 const DIR_COLORS = ["#12654a", "#2b5f9e", "#7a3b8c", "#a4531a"];
 const dotStyle = (r) => { const c = !r.matched ? DOT.unmatched : r.stale ? DOT.stale : DOT.ok;
   return { radius: 4, color: "#fff", weight: 1, fillColor: c, fillOpacity: 0.9 }; };
 const dotTip = (r) => `${r.route || "not matched to a route"} · ${r.vehicle} · last ping ${r.ping_age_s} s ago`;
 
 const allMgr = {
-  m: new Map(),
+  m: new Map(), anim: [], raf: 0,
   sync(rows) {
-    const seen = new Set();
+    const seen = new Set(), moves = [];
+    const still = busMgr.calm || document.hidden;
     for (const r of rows) {
       seen.add(r.vehicle);
       let mk = this.m.get(r.vehicle);
@@ -733,14 +738,33 @@ const allMgr = {
         mk.on("click", () => { const v = mk._row.vehicle; selectBus(v, true); });
         mk.addTo(allLayer); this.m.set(r.vehicle, mk); mk._key = key;
       } else {
-        mk.setLatLng([r.lat, r.lon]);
+        const from = mk.getLatLng();
+        const dLa = r.lat - from.lat, dLo = r.lon - from.lng;
+        if (Math.abs(dLa) > 1e-7 || Math.abs(dLo) > 1e-7) {
+          if (still || map.distance(from, [r.lat, r.lon]) > 3000) mk.setLatLng([r.lat, r.lon]);
+          else moves.push({ mk, la: from.lat, lo: from.lng, dla: dLa, dlo: dLo });
+        }
         if (mk._key !== key) { mk.setStyle(dotStyle(r)); mk._key = key; }
       }
       mk._row = r;
     }
     for (const [k, mk] of this.m) if (!seen.has(k)) { allLayer.removeLayer(mk); this.m.delete(k); }
+    this.glide(moves);
   },
-  clear() { allLayer.clearLayers(); this.m.clear(); },
+  glide(moves) {                                   // all dots slide together to their new place (one animation loop for all)
+    cancelAnimationFrame(this.raf);
+    this.anim = moves;
+    if (!moves.length) return;
+    const t0 = performance.now(), dur = 4000;
+    const step = (t) => {
+      const p = Math.min(1, (t - t0) / dur);
+      const q = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      for (const a of this.anim) a.mk.setLatLng([a.la + a.dla * q, a.lo + a.dlo * q]);
+      if (p < 1) this.raf = requestAnimationFrame(step); else this.anim = [];
+    };
+    this.raf = requestAnimationFrame(step);
+  },
+  clear() { cancelAnimationFrame(this.raf); this.anim = []; allLayer.clearLayers(); this.m.clear(); },
 };
 
 let curRoute = null;          // {route_id, route}: filter to one route
@@ -776,8 +800,8 @@ async function patternLine(pid) {
 function drawStops(stops, color, next) {
   const nx = new Set(next || []);
   for (const s of stops) {
-    L.circleMarker([s.lat, s.lon], { radius: nx.has(s.stop_id) ? 6 : 4, color, weight: 2, fillColor: nx.has(s.stop_id) ? "#b86e12" : "#fff", fillOpacity: 1 })
-      .bindTooltip(s.name).addTo(drawLayer);
+    L.circleMarker([s.lat, s.lon], { pane: "stops", radius: nx.has(s.stop_id) ? 7 : 5, color, weight: 2, fillColor: nx.has(s.stop_id) ? "#b86e12" : "#fff", fillOpacity: 1 })
+      .bindTooltip(s.name, { direction: "top", offset: [0, -4] }).addTo(drawLayer);
   }
 }
 
@@ -810,11 +834,13 @@ async function refreshBuses() {
       d.line.forEach((q) => bounds.push(q));
     });
     rd.directions.forEach((d, i) => drawStops(d.stops, DIR_COLORS[i % DIR_COLORS.length], bd && !bd.gone && bd.pattern === d.pattern ? bd.next_stops.map((s) => s.stop_id) : []));
-    busMgr.sync(rd.buses.map((b) => ({ key: b.vehicle, lat: b.lat, lon: b.lon, label: rd.route, click: () => selectBus(b.vehicle, true),
+    busMgr.sync(rd.buses.map((b) => ({ key: b.vehicle, lat: b.lat, lon: b.lon, label: rd.route, sel: b.vehicle === curBus, click: () => selectBus(b.vehicle, true),
       tip: `${rd.route} · ${b.vehicle} · last ping ${b.ping_age_s} s ago` })));
   } else {
-    busMgr.clear();
-    allMgr.sync(all.buses);
+    const pick = bd && !bd.gone ? bd : null;
+    busMgr.sync(pick ? [{ key: pick.vehicle, lat: pick.lat, lon: pick.lon, label: pick.route || "?", sel: true,
+      tip: `${pick.route || "not matched"} · ${pick.vehicle} · last ping ${pick.ping_age_s} s ago` }] : []);
+    allMgr.sync(all.buses.filter((b) => !pick || b.vehicle !== pick.vehicle));
     if (bd && !bd.gone && bd.pattern && patCache.has(bd.pattern)) {
       const pl = patCache.get(bd.pattern);
       L.polyline(pl.line, { color: DIR_COLORS[0], weight: 5, opacity: 0.85 }).addTo(drawLayer);
@@ -823,7 +849,6 @@ async function refreshBuses() {
     }
   }
   if (bd && !bd.gone) {
-    L.circleMarker([bd.lat, bd.lon], { radius: 11, color: DOT.sel, weight: 3, fill: false }).addTo(drawLayer);
     if (fitNext) { map.setView([bd.lat, bd.lon], Math.max(map.getZoom(), 14)); fitNext = false; }
   } else if (fitNext && bounds.length) { map.fitBounds(bounds, { padding: [30, 30] }); fitNext = false; }
 
@@ -878,7 +903,7 @@ function busPanel(bd, rd) {
   if (bd.gone) return [h("div", { class: "rt-head" }, back), h("div", { class: "msg" }, `Bus ${bd.vehicle} is not in the live feed any more (${bd.error}).`)];
   const rows = [];
   const kv = (k, v) => { rows.push(h("dt", {}, k), h("dd", {}, v)); };
-  kv("Position", [`${bd.lat.toFixed(5)}, ${bd.lon.toFixed(5)} `, h("a", { class: "gm", href: bd.maps_url, target: "_blank", rel: "noopener" }, "[open in Google Maps]")]);
+  kv("Position", `${bd.lat.toFixed(5)}, ${bd.lon.toFixed(5)}`);
   const sp = [bd.speed_calculated_kmh === null ? "calculated –" : `calculated ${bd.speed_calculated_kmh} km/h`];
   if (bd.speed_reported_kmh !== null) sp.push(h("span", { title: bd.speed_note }, ` · feed reports ${bd.speed_reported_kmh} km/h (not used)`));
   kv("Speed", sp);

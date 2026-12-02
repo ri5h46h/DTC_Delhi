@@ -163,7 +163,6 @@ check(bd["matched"] and bd["route"] == "DL7" and bd["headsign"] and bd["pattern"
 check(len(bd["next_stops"]) == 5 and bd["next_stops"][0]["eta_s"] <= bd["next_stops"][-1]["eta_s"], "bus_detail: 5 next stops, ETAs go up")
 check(bd["from_line_m"] is not None and not bd["off_route"] and bd["direction_by"], "bus_detail: progress, distance to line, direction by")
 check(bd["fields"] and all(isinstance(v, str) for v in bd["fields"].values()), "bus_detail: all feed fields as text")
-check(bd["maps_url"].startswith("https://www.google.com/maps"), "bus_detail: Google Maps link")
 for fn, what in ((lambda: d.all_buses("zzzz"), "unknown route in all_buses"), (lambda: d.bus_detail("nope"), "unknown bus"), (lambda: d.route_detail("zzz"), "unknown route")):
     try:
         fn(); check(False, what + " must raise")

@@ -196,4 +196,28 @@ big = d.stops_in(28.0, 76.5, 29.0, 78.0, limit=5)
 check(len(big["stops"]) == 5 and big["truncated"] and big["n_in_window"] > 5, "stops_in: limit keeps 5 and says truncated")
 check(d.stops_in(10.0, 10.0, 10.1, 10.1)["stops"] == [], "stops_in: empty window gives []")
 
+# ---- feed check (match rates) and unresolved buses
+fc = d.feed_check()
+check(fc["vehicles_in_snapshot"] == len(f.rows) and fc["usable_buses"] == len(f.buses), "feed_check: counts of vehicles and usable buses")
+check(fc["resolved"] + fc["unresolved"] == fc["usable_buses"] and 0 <= fc["resolved_pct"] <= 100, "feed_check: resolved + unresolved = usable")
+check(0 <= fc["trip_id"]["found"] <= fc["trip_id"]["present"] and 0 <= fc["route_id"]["found"] <= fc["route_id"]["present"], "feed_check: found <= present")
+check(fc["fields"] and all({"field", "present_pct", "zero_pct", "example"} <= set(x) for x in fc["fields"]) and fc["fields"][0]["present_pct"] <= 100, "feed_check: field census rows")
+check(d.unresolved_list()["n_unresolved"] == 0 and d.unresolved_list()["buses"] == [], "unresolved_list: demo has none")
+# make 3 buses unresolved: two with an unknown route_id, one with no route_id at all
+_bs = list(f.buses.values())[:3]
+_save = [(b, b.route_id, b.route_ok, dict(b.row)) for b in _bs]
+for i, b in enumerate(_bs):
+    b.route_id, b.route_ok = None, False
+    b.row["trip.route_id"] = "9999X" if i < 2 else ""
+    b.row["trip.trip_id"] = "nope"
+ul = d.unresolved_list()
+check(ul["n_unresolved"] == 3 and ul["unmatched_route_id"] == 2 and ul["missing_route_id"] == 1, "unresolved_list: 2 unknown route ids + 1 without route id")
+check(ul["top_unmatched_route_ids"] == [{"route_id": "9999X", "buses": 2}] and ul["distinct_unmatched_route_ids"] == 1, "unresolved_list: most common unknown route ids")
+check({"vehicle", "raw_route_id", "raw_trip_id", "start_time", "schedule", "lat", "lon", "speed_calculated_kmh", "ping_age_s", "matched"} <= set(ul["buses"][0]) and ul["buses"][2]["raw_route_id"] is None, "unresolved_list: row fields")
+fc2 = d.feed_check()
+check(fc2["unresolved"] == fc["unresolved"] + 3 and fc2["resolved_pct"] < fc["resolved_pct"], "feed_check: unresolved buses lower the match rate")
+for b, rid, rok, row in _save:
+    b.route_id, b.route_ok = rid, rok
+    b.row.clear(); b.row.update(row)
+
 print(f"\nAll {ok} checks passed.")

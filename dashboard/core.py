@@ -276,6 +276,65 @@ class Dash:
                         "directions": [{"pattern": f"{p.route_id}|{p.direction}", "headsign": p.headsign, "stops": len(p.stop_ids)} for p in pats]})
         return out
 
+    def feed_check(self):
+        """'Do the IDs of the feed match our static GTFS?' (the 'i' view of the terminal explorer).
+        Counts from the latest snapshot: how many buses send a trip_id / route_id and how many of them are found in our GTFS,
+        and for every feed field how often it is filled and how often it is zero."""
+        f, st = self.fleet, self.static
+        rows, buses = list(f.rows), list(f.buses.values())
+        n = len(rows) or 1
+        present, zero, num, example = {}, {}, {}, {}
+        for r in rows:
+            for k, v in r.items():
+                present[k] = present.get(k, 0) + 1
+                example.setdefault(k, v)
+                x = ex.to_float(v)
+                if x is not None:
+                    num[k] = num.get(k, 0) + 1
+                    zero[k] = zero.get(k, 0) + (x == 0)
+        with_trip = [b for b in buses if b.row.get("trip.trip_id") not in (None, "")]
+        trip_ok = sum(1 for b in with_trip if str(b.row["trip.trip_id"]) in st.trip_info)
+        with_route = [b for b in buses if b.row.get("trip.route_id") not in (None, "")]
+        route_ok = sum(1 for b in with_route if b.route_ok)
+        resolved = sum(1 for b in buses if b.route_id)
+        pct = lambda a, b: round(100.0 * a / b, 1) if b else None
+        return {"live": self.source is not None, "source": f.source_label, "server_time": time.time(),
+                "vehicles_in_snapshot": len(f.rows), "usable_buses": len(buses), "stale_buses": sum(1 for b in buses if f.age(b) > STALE_S),
+                "stale_after_s": STALE_S,
+                "trip_id": {"present": len(with_trip), "found": trip_ok, "found_pct": pct(trip_ok, len(with_trip))},
+                "route_id": {"present": len(with_route), "found": route_ok, "found_pct": pct(route_ok, len(with_route))},
+                "resolved": resolved, "unresolved": len(buses) - resolved, "resolved_pct": pct(resolved, len(buses)),
+                "fields": [{"field": k, "present_pct": round(100.0 * present[k] / n, 1),
+                            "zero_pct": pct(zero.get(k, 0), num.get(k, 0)) if num.get(k) else None,
+                            "example": str(example[k])[:60]} for k in sorted(present)]}
+
+    def unresolved_list(self):
+        """Live buses whose route_id and trip_id are not in our static GTFS (the 'u' view of the terminal explorer)."""
+        f = self.fleet
+        rows = f.unresolved_buses()
+        no_id = sum(1 for b in rows if b.row.get("trip.route_id") in (None, ""))
+        counts = {}
+        for b in rows:
+            rid = b.row.get("trip.route_id")
+            if rid not in (None, ""):
+                counts[str(rid).strip()] = counts.get(str(rid).strip(), 0) + 1
+        out = []
+        for b in rows:
+            real = None if f.source_name == "otd" else f._kmh(f.speed_real(b))
+            calc = f._kmh(f.speed_calc(b))
+            age = f.age(b)
+            out.append({"vehicle": b.key, "raw_route_id": str(b.row.get("trip.route_id") or "").strip() or None,
+                        "raw_trip_id": str(b.row.get("trip.trip_id") or "").strip() or None,
+                        "start_time": str(b.row.get("trip.start_time") or "").strip() or None,
+                        "schedule": str(b.row.get("trip.schedule_relationship") or "").strip() or None,
+                        "lat": round(b.lat, 5), "lon": round(b.lon, 5), "matched": False,
+                        "speed_reported_kmh": None if real is None else _r(real), "speed_calculated_kmh": None if calc is None else _r(calc),
+                        "ping_age_s": _r(age), "stale": age > STALE_S, "route": None, "route_id": None})
+        return {"live": self.source is not None, "n_unresolved": len(out), "unmatched_route_id": len(out) - no_id, "missing_route_id": no_id,
+                "distinct_unmatched_route_ids": len(counts),
+                "top_unmatched_route_ids": [{"route_id": k, "buses": v} for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:30]],
+                "server_time": time.time(), "buses": out}
+
     def search_buses(self, q, limit=10):
         """Find buses by number plate: the whole plate or just its last digits. Spaces, dashes and capitals do not matter
         (the same as the 'v' key of the terminal explorer). Exact match first, then plates that end with it, then that contain it."""

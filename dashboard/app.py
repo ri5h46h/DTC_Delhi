@@ -129,6 +129,16 @@ def buses(route: Optional[str] = Query(None, description="route short name or ro
     return _ask(dash().all_buses, route)
 
 
+@app.get("/feed/check", summary="Do the IDs of the feed match our static GTFS? (match rates and field census)")
+def feed_check():
+    return _ask(dash().feed_check)
+
+
+@app.get("/buses/unresolved", summary="Live buses that cannot be matched to a route of the static GTFS")
+def buses_unresolved():
+    return _ask(dash().unresolved_list)
+
+
 @app.get("/buses/search", summary="Find a bus by its number plate (whole plate or last digits)")
 def buses_search(q: str = Query(..., min_length=1, description="e.g. DL1PC1042 or 1042"), limit: int = Query(10, ge=1, le=30)):
     return _ask(dash().search_buses, q, limit)

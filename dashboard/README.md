@@ -8,10 +8,10 @@ The features of the terminal explorer are moved here one by one. Monitoring and 
 | Engine | `core.py` | Uses the explorer (road shapes, history table, AI ETA, feed with fallback). Gives the stop board, the traffic number and the feed status as plain data, in the same JSON shapes as the hackathon API |
 | Planner | `planner.py` | Journey search (walk, bus, transfer, walk): up to 3 options, fewest minutes first |
 | Bus gaps | `build_headways.py` | Makes a small table `data/headways.csv.gz` (buses per hour per route) from our collected runs. Used for the wait when no live bus is known |
-| API | `app.py` | FastAPI wrapper: `/buses`, `/buses/search`, `/bus`, `/stops/in`, `/routes`, `/route/detail`, `/live/stop`, `/stops`, `/stops/near`, `/route/pattern`, `/plan`, `/journeys`, `/live/status`, `/health`, docs at `/docs` |
-| Page | `web/index.html` | The hackathon page (same look), Leaflet map, tabs: Buses (opens first), Plan a trip, Stop board |
+| API | `app.py` | FastAPI wrapper: `/buses`, `/buses/search`, `/bus`, `/stops/in`, `/feed/check`, `/buses/unresolved`, `/routes`, `/route/detail`, `/live/stop`, `/stops`, `/stops/near`, `/route/pattern`, `/plan`, `/journeys`, `/live/status`, `/health`, docs at `/docs` |
+| Page | `web/index.html` | The hackathon page (same look), Leaflet map, tabs: Buses (opens first), Plan a trip, Stop board, Feed check |
 | Start | `run.py` | `--demo`, `--no-ai`, `--using-otd`, `--no-shapes`, `--gtfs`, `--models`, `--eta-table`, `--headways`, `--refresh`, `--port` |
-| Tests | `test_core.py`, `test_planner.py` | 68 and 41 checks in demo mode |
+| Tests | `test_core.py`, `test_planner.py` | 77 and 41 checks in demo mode |
 
 ## Buses tab (like the map, `r` key and bus panel of the terminal explorer)
 
@@ -21,6 +21,13 @@ The features of the terminal explorer are moved here one by one. Monitoring and 
 - The side pane shows what the terminal's bus panel shows: route and direction, position, calculated speed (the speed the feed reports is shown only for information), last ping, progress along the route, distance to the route line, how the direction was found, OFF-ROUTE warning, trip id, route id, the next 5 stops with ETA (AI range when the AI is warm), and a fold-out list of all feed fields. The bus's route line and stops are drawn and its next stops are marked orange.
 - **Bus number** box (the `v` key of the terminal): type the whole number plate or just its last digits (spaces, dashes and capitals do not matter) and pick a bus to open its panel. If a route is open and the bus is on another route, the route filter is dropped so the bus stays visible.
 - **Bus stops** are shown only when zoomed in to street level (zoom 15 or more), only those in view (at most 1500), as small grey rings under the bus dots, so the city view stays clear. Hover = stop name, click = the Stop board of that stop. They are hidden while a route or a bus is selected (those draw their own stops).
+- Refreshes with every new feed update.
+
+## Feed check tab (the `i` and `u` views of the terminal explorer)
+
+- **ID match rates:** how many buses send a trip_id / route_id and how many of those ids exist in our static GTFS, and how many buses end up placed on a route (by either id). Bars turn orange below 80% and red below 50%.
+- **Unresolved buses:** buses that cannot be placed on a route (they are left out of the stop board, route views and the planner). Shows the unknown route ids with counts, and one card per bus with raw route_id, trip_id, start time, schedule and speeds. The same buses are the orange dots on the map. Click a card or a dot to open that bus in the Buses tab. The orange "unresolved buses" text in the header opens this tab.
+- **What the feed fills:** for every feed field, how often it is filled and how often it is zero, with an example (fold-out table).
 - Refreshes with every new feed update.
 
 ## How the planner works (short)

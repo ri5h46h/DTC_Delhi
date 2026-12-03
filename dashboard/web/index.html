@@ -35,7 +35,7 @@
   header h1 span { font-weight: 400; color: var(--muted); margin-left: 8px; font-size: 13px; }
   #livepill { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 8px; }
   #livepill i { width: 8px; height: 8px; border-radius: 50%; background: #aaa; display: inline-block; }
-  #livepill .unres { color: #8a5a00; cursor: help; border-bottom: 1px dotted #b8872a; }
+  #livepill .unres { color: #8a5a00; cursor: pointer; border-bottom: 1px dotted #b8872a; }
   .feedchip { font-weight: 600; font-size: 12px; padding: 1px 8px; border-radius: 999px; color: var(--green-dark); background: #e4efe9; border: 1px solid #a9cbbd; }
   .feedchip.warn { color: #8a5a00; background: #fbf3e4; border-color: #e3c496; }
   .cd { font-variant-numeric: tabular-nums; font-weight: 650; font-size: 12px; padding: 2px 10px; border-radius: 999px; color: #fff; white-space: nowrap;
@@ -175,6 +175,19 @@
   details.all table { width: 100%; border-collapse: collapse; margin-top: 6px; }
   details.all td { padding: 2px 4px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
   details.all td:first-child { color: var(--muted); width: 42%; }
+
+  /* Feed check tab */
+  .sec { margin: 16px 0 4px; font-weight: 650; font-size: 14px; }
+  .meter { margin: 9px 0; font-size: 13px; }
+  .meter .bar { height: 7px; border-radius: 4px; background: #e6e2d8; margin-top: 4px; overflow: hidden; }
+  .meter .bar i { display: block; height: 100%; background: var(--green); }
+  .meter.mid .bar i { background: #b86e12; } .meter.low .bar i { background: var(--red); }
+  .meter .pc { float: right; font-weight: 650; }
+  .ucard { padding: 7px 6px; border-top: 1px solid var(--line); cursor: pointer; }
+  .ucard:hover { background: #f1eee6; }
+  .ucard .v { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 650; color: #8a5a00; }
+  .ucard .m { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+  .ucard.old .v { color: var(--muted); }
   .busmark {
     background: var(--ink); color: #fff; font-size: 11px; font-weight: 650; padding: 1px 5px; border-radius: 3px;
     border: 1px solid #fff; white-space: nowrap; width: auto !important; height: auto !important;
@@ -201,6 +214,7 @@
       <button id="tab-buses" class="active">Buses</button>
       <button id="tab-plan">Plan a trip</button>
       <button id="tab-board">Stop board</button>
+      <button id="tab-feed">Feed check</button>
     </div>
 
     <section id="pane-buses" class="pane active">
@@ -237,6 +251,10 @@
       <p class="hint">Tip: click the map to drop the start, then the destination. Drag a pin to adjust it.</p>
 
       <div id="results"></div>
+    </section>
+
+    <section id="pane-feed" class="pane">
+      <div id="fview"></div>
     </section>
 
     <section id="pane-board" class="pane">
@@ -739,7 +757,7 @@ const allMgr = {
       if (!mk) {
         mk = L.circleMarker([r.lat, r.lon], { renderer: canvasR, pane: "dots", ...dotStyle(r) });
         mk.bindTooltip((layer) => dotTip(layer._row));
-        mk.on("click", () => { const v = mk._row.vehicle; selectBus(v, true); });
+        mk.on("click", () => { const v = mk._row.vehicle; if ($("#pane-buses").classList.contains("active")) selectBus(v, true); else locateBus(v); });
         mk.addTo(allLayer); this.m.set(r.vehicle, mk); mk._key = key;
       } else {
         const from = mk.getLatLng();
@@ -991,20 +1009,80 @@ function busPanel(bd, rd) {
   return out;
 }
 
+// ---------------------------------------------------------------- feed check tab (ID match rates + unresolved buses)
+let feedTimer = null, feedSeq = 0;
+function locateBus(v) { curRoute = null; curBus = v; fitNext = true; $("#bsearch").value = ""; $("#vsearch").value = v; showTab("buses"); }
+const nf = (n) => Number(n).toLocaleString();
+
+function meter(label, found, total, pct, hint) {
+  const cls = pct === null ? "" : pct < 50 ? "low" : pct < 80 ? "mid" : "";
+  return h("div", { class: "meter " + cls },
+    h("span", { class: "pc num" }, pct === null ? "–" : `${pct}%`), label, ` · ${nf(found)} of ${nf(total)}`,
+    h("div", { class: "bar" }, h("i", { style: `width:${pct || 0}%` })),
+    hint ? h("div", { class: "hint", style: "margin:3px 0 0" }, hint) : null);
+}
+
+function feedPanel(c, u) {
+  if (!c.live) return [h("div", { class: "msg" }, "Live data is not running, so there is nothing to check.")];
+  const out = [
+    h("div", { class: "sec", style: "margin-top:12px" }, "Do the feed's IDs match our static GTFS?"),
+    h("div", { class: "hint", style: "margin:0 0 6px" }, `${c.source}: ${nf(c.vehicles_in_snapshot)} vehicles in the latest snapshot, ${nf(c.usable_buses)} with a usable position, ${nf(c.stale_buses)} not heard from for more than ${c.stale_after_s} s.`),
+    meter("trip_id found in our trips.txt", c.trip_id.found, c.trip_id.present, c.trip_id.found_pct, "Buses that send a trip_id, and how many of those ids exist in our GTFS."),
+    meter("route_id found in our routes.txt", c.route_id.found, c.route_id.present, c.route_id.found_pct, "Buses that send a route_id, and how many of those ids exist in our GTFS."),
+    meter("buses placed on a route (by either id)", c.resolved, c.usable_buses, c.resolved_pct, "Only these buses appear on the stop board, in route views and in the planner."),
+  ];
+  out.push(h("div", { class: "sec" }, `Unresolved buses (${nf(u.n_unresolved)})`));
+  if (!u.n_unresolved) {
+    out.push(h("div", { class: "msg" }, "All buses in the feed are matched to a route of the static GTFS."));
+  } else {
+    out.push(h("div", { class: "hint", style: "margin:0" }, `${nf(u.unmatched_route_id)} ${u.unmatched_route_id === 1 ? "sends" : "send"} a route_id that is not in our GTFS, ${nf(u.missing_route_id)} ${u.missing_route_id === 1 ? "sends" : "send"} no route_id. They are the orange dots on the map; click one, or a bus below, to open it in the Buses tab.`));
+    if (u.top_unmatched_route_ids.length) {
+      out.push(h("div", { class: "hint", style: "margin:8px 0 0" }, `Unknown route ids in the feed (${nf(u.distinct_unmatched_route_ids)} different):`));
+      out.push(h("div", { class: "rchips" }, u.top_unmatched_route_ids.map((t) => h("span", { class: "tag" }, `${t.route_id} (${t.buses})`))));
+    }
+    out.push(h("div", { style: "margin-top:10px" }, ...u.buses.map((b) => h("div", { class: "ucard" + (b.stale ? " old" : ""), onclick: () => locateBus(b.vehicle) },
+      h("div", {}, h("span", { class: "v" }, b.vehicle), h("span", { class: "hint", style: "margin:0 0 0 8px" }, `seen ${b.ping_age_s}s ago${b.stale ? " (old)" : ""}`)),
+      h("div", { class: "m" }, `route_id ${b.raw_route_id || "–"} · trip_id ${b.raw_trip_id || "–"}`),
+      h("div", { class: "m" }, `start ${b.start_time || "–"} · ${b.schedule || "–"} · ${b.speed_calculated_kmh === null ? "–" : b.speed_calculated_kmh} km/h calculated` +
+        (b.speed_reported_kmh === null ? "" : ` · ${b.speed_reported_kmh} km/h reported (not used)`))))));
+  }
+  out.push(h("details", { class: "all" }, h("summary", {}, `What the feed fills (${c.fields.length} fields)`),
+    h("table", {}, h("tr", {}, h("td", {}, "field"), h("td", {}, "filled"), h("td", {}, "zero"), h("td", {}, "example")),
+      c.fields.map((f) => h("tr", {}, h("td", {}, f.field), h("td", {}, `${f.present_pct}%`), h("td", {}, f.zero_pct === null ? "–" : `${f.zero_pct}%`), h("td", {}, f.example))))));
+  return out;
+}
+
+async function refreshFeed() {
+  if (!$("#pane-feed").classList.contains("active")) return;
+  const seq = ++feedSeq;
+  let c, u;
+  try { [c, u] = await Promise.all([getJSON("/feed/check"), getJSON("/buses/unresolved")]); }
+  catch (e) { if (seq === feedSeq) $("#fview").replaceChildren(h("div", { class: "msg err" }, "Could not load the feed check: " + e.message)); return; }
+  if (seq !== feedSeq) return;
+  drawLayer.clearLayers(); busMgr.clear();
+  allMgr.sync(u.buses);                                   // the unresolved buses, as orange dots
+  $("#fview").replaceChildren(...feedPanel(c, u));
+}
+
 // ---------------------------------------------------------------- tabs
 function showTab(name) {
-  for (const t of ["buses", "plan", "board"]) {
+  for (const t of ["buses", "plan", "board", "feed"]) {
     $("#tab-" + t).classList.toggle("active", t === name);
     $("#pane-" + t).classList.toggle("active", t === name);
   }
   clearInterval(boardTimer);
   clearInterval(planTimer);
   clearInterval(busesTimer);
+  clearInterval(feedTimer);
   drawLayer.clearLayers();
   busMgr.clear();
   allMgr.clear();
   stopMgr.clear();
-  if (name === "buses") {
+  if (name === "feed") {
+    setPick(null);
+    feedTimer = setInterval(refreshFeed, 15000);
+    refreshFeed();
+  } else if (name === "buses") {
     setPick(null);
     busesTimer = setInterval(refreshBuses, 15000);
     refreshBuses();
@@ -1018,6 +1096,8 @@ function showTab(name) {
   }
 }
 $("#tab-buses").onclick = () => showTab("buses");
+$("#tab-feed").onclick = () => showTab("feed");
+$("#unres").onclick = () => showTab("feed");
 $("#tab-plan").onclick = () => showTab("plan");
 $("#tab-board").onclick = () => showTab("board");
 
@@ -1068,7 +1148,7 @@ async function refreshLive() {
       const top = (m.unresolved_top_routes || []).map((t) => `${t.route_id} (${t.buses})`).join(", ");
       un.hidden = false;
       un.textContent = `· ${m.unresolved_buses.toLocaleString()} unresolved bus${m.unresolved_buses === 1 ? "" : "es"}`;
-      un.setAttribute("data-tip", `${m.unresolved_buses} live buses (${m.unresolved_routes} route ids) send a route id that is missing from the static GTFS, so they cannot be placed on any route and are left out of the stop board.` + (top ? ` Most common unknown route ids: ${top}.` : ""));
+      un.setAttribute("data-tip", `${m.unresolved_buses} live buses (${m.unresolved_routes} route ids) send a route id that is missing from the static GTFS, so they cannot be placed on any route and are left out of the stop board.` + (top ? ` Most common unknown route ids: ${top}.` : "") + " Click to list them.");
     } else { un.hidden = true; }
     const tr = $("#traffic");
     if (m.network_factor !== null && m.network_factor !== undefined) {
@@ -1084,6 +1164,7 @@ async function refreshLive() {
     if (lastSnap !== null && f.snapshots !== lastSnap && !document.hidden) {          // new data arrived: refresh what is on screen
       if ($("#pane-board").classList.contains("active")) loadBoard(false);
       else if ($("#pane-buses").classList.contains("active")) refreshBuses();
+      else if ($("#pane-feed").classList.contains("active")) refreshFeed();
       else refreshPlanLive();
     }
     lastSnap = f.snapshots;

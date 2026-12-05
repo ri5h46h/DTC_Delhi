@@ -27,6 +27,7 @@ def main():
     ap.add_argument("--models", default="", help="folder with the train_eta_v2 files (default: models)")
     ap.add_argument("--eta-table", default="", help="history table (default: data/eta_table.csv.gz)")
     ap.add_argument("--headways", default="", help="bus-gap table (default: data/headways.csv.gz, made by dashboard/build_headways.py)")
+    ap.add_argument("--monitor-every", type=float, default=60, help="seconds between the rows of the live monitor history (default 60)")
     ap.add_argument("--refresh", type=int, default=15, help="seconds between feed requests (not below 10)")
     ap.add_argument("--reload", action="store_true", help="restart when a file changes (like uvicorn --reload)")
     ap.add_argument("--host", default="127.0.0.1")
@@ -35,7 +36,7 @@ def main():
     for var, on in (("DASH_DEMO", a.demo), ("DASH_USING_OTD", a.using_otd), ("DASH_NO_AI", a.no_ai), ("DASH_NO_SHAPES", a.no_shapes)):
         os.environ[var] = "1" if on else ""
     os.environ.update({"DASH_ETA": a.eta, "DASH_GTFS": a.gtfs, "DASH_MODELS": a.models,
-                       "DASH_ETA_TABLE": a.eta_table, "DASH_HEADWAYS": a.headways, "DASH_REFRESH": str(a.refresh)})
+                       "DASH_ETA_TABLE": a.eta_table, "DASH_HEADWAYS": a.headways, "DASH_MONITOR_EVERY": str(a.monitor_every), "DASH_REFRESH": str(a.refresh)})
     import uvicorn
     uvicorn.run("dashboard.app:app", host=a.host, port=a.port, reload=a.reload)      # normal uvicorn log lines (INFO)
 

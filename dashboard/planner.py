@@ -81,6 +81,24 @@ class Headways:
             return 0.0                                              # a collected hour without any trip of this route
         return v
 
+    def gap_s(self, route_id, hour, weekend):
+        """Usual gap in seconds between two buses of this route_id (a route_id is one direction in this feed), or None when
+        unknown (no table, or the route did not run in that hour). Used by the live monitor (bunching, long gaps)."""
+        if self.demo_wait_s is not None:
+            return 2.0 * self.demo_wait_s
+        if not self.tph:
+            return None
+        dt = "weekend" if weekend else "weekday"
+        num = den = 0.0
+        for h, w in ((hour - 1, 1.0), (hour, 2.0), (hour + 1, 1.0)):
+            v = self._trips(route_id, dt, h)
+            if v is not None:
+                num, den = num + w * v, den + w
+        if den == 0:
+            return None
+        x = num / den
+        return None if x < 0.5 else 3600.0 / x
+
     def wait_s(self, route_id, hour, weekend):
         """Expected wait in seconds, or None when the route did not run in that (collected) hour. Without any table: DEFAULT_WAIT_S."""
         if self.demo_wait_s is not None:

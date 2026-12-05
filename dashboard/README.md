@@ -8,10 +8,11 @@ The features of the terminal explorer are moved here one by one. Monitoring and 
 | Engine | `core.py` | Uses the explorer (road shapes, history table, AI ETA, feed with fallback). Gives the stop board, the traffic number and the feed status as plain data, in the same JSON shapes as the hackathon API |
 | Planner | `planner.py` | Journey search (walk, bus, transfer, walk): up to 3 options, fewest minutes first |
 | Bus gaps | `build_headways.py` | Makes a small table `data/headways.csv.gz` (buses per hour per route) from our collected runs. Used for the wait when no live bus is known |
-| API | `app.py` | FastAPI wrapper: `/buses`, `/buses/search`, `/bus`, `/stops/in`, `/feed/check`, `/buses/unresolved`, `/routes`, `/route/detail`, `/live/stop`, `/stops`, `/stops/near`, `/route/pattern`, `/plan`, `/journeys`, `/live/status`, `/health`, docs at `/docs` |
-| Page | `web/index.html` | The hackathon page (same look), Leaflet map, tabs: Buses (opens first), Plan a trip, Stop board, Feed check |
-| Start | `run.py` | `--demo`, `--no-ai`, `--using-otd`, `--no-shapes`, `--gtfs`, `--models`, `--eta-table`, `--headways`, `--refresh`, `--port` |
-| Tests | `test_core.py`, `test_planner.py` | 77 and 41 checks in demo mode |
+| API | `app.py` | FastAPI wrapper: `/buses`, `/buses/search`, `/bus`, `/stops/in`, `/feed/check`, `/buses/unresolved`, `/routes`, `/route/detail`, `/live/stop`, `/stops`, `/stops/near`, `/route/pattern`, `/plan`, `/journeys`, `/monitor/live`, `/monitor/history`, `/live/status`, `/health`, docs at `/docs` |
+| Page | `web/index.html` | The hackathon page (same look), Leaflet map, tabs: Buses (opens first), Plan a trip, Stop board, Feed check, and the Analytics Monitor (button on the map) |
+| Start | `run.py` | `--demo`, `--no-ai`, `--using-otd`, `--no-shapes`, `--gtfs`, `--models`, `--eta-table`, `--headways`, `--monitor-every`, `--refresh`, `--port` |
+| Live monitor | `monitor.py` | Saves one measurement of the whole feed every minute (`data/live_monitor/<date>.csv`) and finds slow routes, bunched buses, long gaps and halted buses |
+| Tests | `test_core.py`, `test_planner.py`, `test_monitor.py` | 77, 41 and 38 checks in demo mode |
 
 ## Buses tab (like the map, `r` key and bus panel of the terminal explorer)
 
@@ -29,6 +30,17 @@ The features of the terminal explorer are moved here one by one. Monitoring and 
 - **Unresolved buses:** buses that cannot be placed on a route (they are left out of the stop board, route views and the planner). Shows the unknown route ids with counts, and one card per bus with raw route_id, trip_id, start time, schedule and speeds. The same buses are the orange dots on the map. Click a card or a dot to open that bus in the Buses tab. The orange "unresolved buses" text in the header opens this tab.
 - **What the feed fills:** for every feed field, how often it is filled and how often it is zero, with an example (fold-out table).
 - Refreshes with every new feed update.
+
+## Analytics Monitor (button "Open Analytics Monitor" on the map, below the update pill)
+Opens in the side pane. The button turns into "Close Analytics Monitor" and goes back to the tab you were on. The map shows all buses as grey dots plus the problems found.
+
+- **Tiles:** buses running (moving / standing / no signal), traffic number, average speed, share of buses placed on a route.
+- **Charts** (range 1 h / 3 h / 12 h / 24 h, hover for exact values): traffic number, buses on the road, average speed of moving buses, feed health (age of the last ping, median and 90th percentile).
+- **Slow routes now:** routes whose buses take longer than usual between stops (needs the AI engine to be warm).
+- **Bunched buses:** two buses of one route and direction closer than 25% of the usual gap (amber on the map). **Possible long gaps:** neighbours more than 2x the usual gap apart (blue dashed). Both need `data/headways.csv.gz`. A gap can also mean a bus is missing from the feed, so it says "possible".
+- **Halted buses:** in the same 30 m for 5 minutes or more, not at the start or end of the route (those are terminal queues and are counted separately).
+- The speed field of the feed is not used. Gaps are calculated from positions only. Nothing is compared with the timetable.
+- The dashboard only reads the live feed. It writes only `data/live_monitor/` (about 100 KB per day). It never touches `data/clean`, `health` or `raw`, so the collector can keep running. Demo mode writes to a temporary folder.
 
 ## How the planner works (short)
 
@@ -54,6 +66,7 @@ and only when the AI engine (`models/`) is loaded. It is the same idea as in the
     uv run python dashboard/build_headways.py        # once, and again when new runs are collected (small output file)
     uv run python dashboard/test_core.py             # tests (no keys needed)
     uv run python dashboard/test_planner.py
+    uv run python dashboard/test_monitor.py
     uv run python dashboard/run.py --demo            # fake buses, open http://127.0.0.1:8000/   (API docs: /docs)
     uv run python dashboard/run.py                   # live: needs .env keys, gtfs/, data/eta_table.csv.gz (models/ for the AI ETA)
     uv run uvicorn dashboard.app:app --reload        # live, the same command style as the hackathon project

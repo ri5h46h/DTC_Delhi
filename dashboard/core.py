@@ -72,7 +72,8 @@ def _r(x, n=0):
 
 class Dash:
     def __init__(self, demo=False, gtfs=None, models=None, eta_table=None, using_otd=False,
-                 use_ai=True, use_shapes=True, refresh=15, eta="history", headways=None):
+                 use_ai=True, use_shapes=True, refresh=15, eta="history", headways=None,
+                 monitor_every=60.0, monitor_dir=None):
         self.demo, self.using_otd, self.use_ai, self.use_shapes = demo, using_otd, use_ai, use_shapes
         self.gtfs = str(gtfs or ROOT / ex.GTFS_DIR)
         self.models = str(models or ROOT / ex.MODELS_DIR)
@@ -86,6 +87,8 @@ class Dash:
         self.loaded_in_s = None
         self._thread = None
         self._planner = None
+        self.monitor = None
+        self.monitor_every, self.monitor_dir = float(monitor_every), monitor_dir
 
     # ------------------------------------------------------------ start / stop
     def start(self, background=True):
@@ -122,11 +125,18 @@ class Dash:
                 self.live_error = (f"no {ex.LABEL[name]} key found; put it in .env "
                                    f"({'OTD_API_KEY' if self.using_otd else 'TSTACK_API_KEY'}). Live buses are off.")
         self.loaded_in_s = time.time() - t0
+        from dashboard.monitor import Monitor
+        folder = self.monitor_dir
+        if folder is None and self.demo:                 # demo numbers must never be mixed into the real files in data/live_monitor
+            import tempfile
+            folder = tempfile.mkdtemp(prefix="dash_live_monitor_demo_")
+        self.monitor = Monitor(self, self.monitor_every, folder)
         if background:                                   # build the planner's network now, so the first trip is not slow
             threading.Thread(target=lambda: self.planner().net(), daemon=True).start()
         if self.source is None:
             return
         if background:
+            self.monitor.start()
             self._thread = threading.Thread(target=ex.fetch_loop, args=(self.source, self.fleet, self.ctl, self.refresh), daemon=True)
             self._thread.start()
         else:                                           # used by the tests: one refresh, no thread
@@ -137,6 +147,17 @@ class Dash:
     def stop(self):
         self.ctl.quit = True
         self.ctl.force.set()
+        if self.monitor is not None:
+            self.monitor.stop()
+
+    # ------------------------------------------------------------ live monitoring (dashboard/monitor.py)
+    def monitor_live(self):
+        """Slow routes, bunching, long gaps, halted buses and the numbers of now."""
+        return self.monitor.live()
+
+    def monitor_history(self, minutes=180):
+        """The city pulse of the last minutes (one row per minute), for the charts."""
+        return self.monitor.history(minutes)
 
     # ------------------------------------------------------------ stops
     def _sid(self, stop_id):

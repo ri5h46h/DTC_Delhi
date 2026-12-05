@@ -40,7 +40,8 @@ async def lifespan(app):
         use_shapes=not _flag("DASH_NO_SHAPES"), eta=os.getenv("DASH_ETA", "history"),
         refresh=int(os.getenv("DASH_REFRESH", "15")),
         gtfs=os.getenv("DASH_GTFS") or None, models=os.getenv("DASH_MODELS") or None,
-        eta_table=os.getenv("DASH_ETA_TABLE") or None, headways=os.getenv("DASH_HEADWAYS") or None)
+        eta_table=os.getenv("DASH_ETA_TABLE") or None, headways=os.getenv("DASH_HEADWAYS") or None,
+        monitor_every=float(os.getenv("DASH_MONITOR_EVERY") or 60), monitor_dir=os.getenv("DASH_MONITOR_DIR") or None)
     state["dash"].start()
     yield
     state["dash"].stop()
@@ -137,6 +138,19 @@ def feed_check():
 @app.get("/buses/unresolved", summary="Live buses that cannot be matched to a route of the static GTFS")
 def buses_unresolved():
     return _ask(dash().unresolved_list)
+
+
+@app.get("/monitor/live", summary="Live monitoring: slow routes, bunching, long gaps, halted buses, numbers of now",
+         description="Everything the Analytics Monitor shows besides the charts. Bunched = two neighbouring buses of the same route and "
+                     "direction closer in time than 25% of the usual gap. Long gap = more than 2x the usual gap (only 'possible': a bus "
+                     "missing from the feed looks like a gap). Halted = within 30 m for 5 minutes or more, away from the route ends.")
+def monitor_live():
+    return _ask(dash().monitor_live)
+
+
+@app.get("/monitor/history", summary="Live monitoring history: one row per minute (city pulse), up to 24 hours")
+def monitor_history(minutes: int = Query(180, ge=5, le=1440)):
+    return _ask(dash().monitor_history, minutes)
 
 
 @app.get("/buses/search", summary="Find a bus by its number plate (whole plate or last digits)")

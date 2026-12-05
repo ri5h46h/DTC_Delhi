@@ -188,6 +188,51 @@
   .ucard .v { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 650; color: #8a5a00; }
   .ucard .m { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
   .ucard.old .v { color: var(--muted); }
+
+  /* Analytics Monitor: floating button, tiles, charts, alert lists */
+  main { position: relative; }
+  #monbtn { position: absolute; top: 12px; right: 12px; z-index: 1000; display: flex; align-items: center; gap: 7px;
+    padding: 7px 12px 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--green-dark);
+    font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; box-shadow: 0 1px 4px rgba(30,37,34,.22); }
+  #monbtn:hover { background: #fff; border-color: #a9cbbd; }
+  #monbtn.open { background: var(--green); border-color: var(--green-dark); color: #fff; }
+  #monbtn svg { width: 16px; height: 16px; flex: none; }
+  .mon-head { display: flex; align-items: center; gap: 8px; margin: 2px 0 10px; }
+  .mon-head .t { font-weight: 650; font-size: 16px; }
+  .livetag { font-size: 11px; font-weight: 650; letter-spacing: .04em; color: var(--green-dark); background: #e4efe9; border: 1px solid #a9cbbd; border-radius: 999px; padding: 0 7px; }
+  .seg { margin-left: auto; display: flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: #fff; }
+  .seg button { border: 0; border-right: 1px solid var(--line); background: none; font: inherit; font-size: 12.5px; padding: 3px 9px; color: var(--muted); cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button.on { background: var(--green); color: #fff; }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 11px 9px; }
+  .tile .k { font-size: 12px; color: var(--muted); }
+  .tile .v { font-size: 24px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .tile .s { font-size: 12px; color: var(--muted); }
+  .chart { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 10px 10px 4px; margin-top: 10px; }
+  .chart .ct { font-weight: 650; font-size: 13.5px; }
+  .chart .cdesc { font-size: 12px; color: var(--muted); margin: 1px 0 4px; }
+  .chart .lg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; margin: 2px 0 0; font-variant-numeric: tabular-nums; }
+  .chart .lg i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  .chart svg { display: block; width: 100%; overflow: visible; }
+  .chart .empty { color: var(--muted); font-size: 12.5px; padding: 26px 0; text-align: center; }
+  .ctip { position: absolute; pointer-events: none; background: var(--ink); color: #fff; border-radius: 5px; padding: 5px 8px; font-size: 12px;
+    line-height: 1.45; white-space: nowrap; z-index: 5; box-shadow: 0 2px 8px rgba(0,0,0,.25); font-variant-numeric: tabular-nums; }
+  .ctip b { font-weight: 650; }
+  .msec { margin-top: 18px; }
+  .msec .mh { display: flex; align-items: center; gap: 7px; font-weight: 650; font-size: 14px; }
+  .msec .mh i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .msec .mh .n { margin-left: auto; font-weight: 600; font-size: 12px; color: var(--muted); background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
+  .msec .mhint { font-size: 12px; color: var(--muted); margin: 2px 0 4px; }
+  .msec .none { font-size: 13px; color: var(--green-dark); padding: 6px 0; }
+  .mrow { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 6px; border-top: 1px solid var(--line); cursor: pointer; align-items: center; }
+  .mrow:hover { background: #f1eee6; }
+  .mrow .a { font-weight: 600; font-size: 13px; }
+  .mrow .b { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+  .mrow .r { font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; }
+  .mrow .go { grid-column: 2; grid-row: 2; justify-self: end; border: 1px solid var(--line); background: #fff; color: var(--green-dark); border-radius: 4px; font: inherit; font-size: 11.5px; padding: 0 7px; cursor: pointer; }
+  .mrow .go:hover { background: #e4efe9; }
+  .monnote { font-size: 12px; color: var(--muted); margin-top: 16px; }
   .busmark {
     background: var(--ink); color: #fff; font-size: 11px; font-weight: 650; padding: 1px 5px; border-radius: 3px;
     border: 1px solid #fff; white-space: nowrap; width: auto !important; height: auto !important;
@@ -253,6 +298,10 @@
       <div id="results"></div>
     </section>
 
+    <section id="pane-monitor" class="pane">
+      <div id="mview"></div>
+    </section>
+
     <section id="pane-feed" class="pane">
       <div id="fview"></div>
     </section>
@@ -268,6 +317,7 @@
   </aside>
 
   <div id="map"></div>
+  <button id="monbtn" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13.5h12"/><path d="M3.5 13.5V8.5M8 13.5V3M12.5 13.5V6.5"/></svg><span id="monlabel">Open Analytics Monitor</span></button>
 </main>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -741,21 +791,22 @@ const canvasR = L.canvas({ pane: "dots", padding: 0.4 });
 const allLayer = L.layerGroup().addTo(map);
 const DOT = { ok: "#12654a", stale: "#9aa29d", unmatched: "#b86e12" };
 const DIR_COLORS = ["#12654a", "#2b5f9e", "#7a3b8c", "#a4531a"];
-const dotStyle = (r) => { const c = !r.matched ? DOT.unmatched : r.stale ? DOT.stale : DOT.ok;
+const dotStyle = (r, dim) => { if (dim) return { radius: 3, color: "#fff", weight: 0.5, fillColor: "#9aa29d", fillOpacity: 0.6 };
+  const c = !r.matched ? DOT.unmatched : r.stale ? DOT.stale : DOT.ok;
   return { radius: 4, color: "#fff", weight: 1, fillColor: c, fillOpacity: 0.9 }; };
 const dotTip = (r) => `${r.route || "not matched to a route"} · ${r.vehicle} · last ping ${r.ping_age_s} s ago`;
 
 const allMgr = {
   m: new Map(), anim: [], raf: 0,
-  sync(rows) {
+  sync(rows, dim) {
     const seen = new Set(), moves = [];
     const still = busMgr.calm || document.hidden;
     for (const r of rows) {
       seen.add(r.vehicle);
       let mk = this.m.get(r.vehicle);
-      const key = !r.matched ? "u" : r.stale ? "s" : "o";
+      const key = dim ? "d" : !r.matched ? "u" : r.stale ? "s" : "o";
       if (!mk) {
-        mk = L.circleMarker([r.lat, r.lon], { renderer: canvasR, pane: "dots", ...dotStyle(r) });
+        mk = L.circleMarker([r.lat, r.lon], { renderer: canvasR, pane: "dots", ...dotStyle(r, dim) });
         mk.bindTooltip((layer) => dotTip(layer._row));
         mk.on("click", () => { const v = mk._row.vehicle; if ($("#pane-buses").classList.contains("active")) selectBus(v, true); else locateBus(v); });
         mk.addTo(allLayer); this.m.set(r.vehicle, mk); mk._key = key;
@@ -766,7 +817,7 @@ const allMgr = {
           if (still || map.distance(from, [r.lat, r.lon]) > 3000) mk.setLatLng([r.lat, r.lon]);
           else moves.push({ mk, la: from.lat, lo: from.lng, dla: dLa, dlo: dLo });
         }
-        if (mk._key !== key) { mk.setStyle(dotStyle(r)); mk._key = key; }
+        if (mk._key !== key) { mk.setStyle(dotStyle(r, dim)); mk._key = key; }
       }
       mk._row = r;
     }
@@ -1064,21 +1115,233 @@ async function refreshFeed() {
   $("#fview").replaceChildren(...feedPanel(c, u));
 }
 
+// ---------------------------------------------------------------- analytics monitor (live): tiles, charts, alert lists
+const SVGNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs = {}, ...kids) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) e.setAttribute(k, v);
+  for (const c of kids.flat()) if (c !== null && c !== undefined) e.append(c);
+  return e;
+}
+const C_GREEN = "#08805a", C_AMBER = "#d08a1f";          // chart colours, checked for colour-blind safety and contrast
+let monTimer = null, monSeq = 0, monRange = 180, prevTab = "buses", monCache = null;
+
+function openRoute(r) {
+  curRoute = { route_id: r.route_id, route: r.route }; curBus = null; fitNext = true;
+  $("#bsearch").value = r.route; $("#vsearch").value = "";
+  showTab("buses");
+}
+const istTime = (sec, secs) => new Date(sec * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", ...(secs ? { second: "2-digit" } : {}), timeZone: "Asia/Kolkata" });
+function niceTicks(lo, hi, want) {
+  const span = hi - lo || 1, raw = span / want, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) || 10 * mag;
+  const out = [];
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) out.push((Math.round(v / step * 1e6) / 1e6 * step) || 0);
+  return out;
+}
+
+// A small line chart in the dashboard's colours. o = {title, desc, t:[epoch s], series:[{name,color,values}], unit, digits, ref:{v,label}, zero, every}
+function lineChart(o) {
+  const wrap = h("div", { class: "chart" }, h("div", { class: "ct" }, o.title), h("div", { class: "cdesc" }, o.desc));
+  const has = o.series.some((s) => s.values.filter((v) => v !== null).length >= 2);
+  if (!has || o.t.length < 2) {
+    wrap.append(h("div", { class: "empty" }, o.emptyText || "Collecting data: the first line appears after two minutes."));
+    return wrap;
+  }
+  const fmt = (v) => (v === null || v === undefined ? "–" : Number(v).toLocaleString("en-GB", { minimumFractionDigits: 0, maximumFractionDigits: o.digits ?? 0 }));
+  const W = Math.max(260, ($("#mview").clientWidth || 380) - 22), H = 128, m = { l: 38, r: 10, t: 8, b: 20 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const all = o.series.flatMap((s) => s.values).filter((v) => v !== null).concat(o.ref ? [o.ref.v] : []);
+  let lo = o.zero ? 0 : Math.min(...all), hi = Math.max(...all);
+  if (!o.zero) { const pad = (hi - lo || 1) * 0.12; lo -= pad; hi += pad; } else hi += (hi || 1) * 0.1;
+  const t0 = o.t[0], t1 = o.t[o.t.length - 1] || t0 + 1;
+  const X = (t) => m.l + ((t - t0) / (t1 - t0 || 1)) * pw, Y = (v) => m.t + (1 - (v - lo) / (hi - lo || 1)) * ph;
+  const ticks = niceTicks(lo, hi, 3);
+  const g = [];
+  for (const v of ticks) {
+    g.push(sv("line", { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), stroke: "#d9d5c9", "stroke-width": 1, opacity: 0.8 }));
+    g.push(sv("text", { x: m.l - 6, y: Y(v) + 3.5, "text-anchor": "end", "font-size": 10.5, fill: "#68716b" }, fmt(v)));
+  }
+  for (let i = 0; i <= 3; i++) {
+    const t = t0 + ((t1 - t0) * i) / 3;
+    g.push(sv("text", { x: X(t), y: H - 5, "text-anchor": i === 0 ? "start" : i === 3 ? "end" : "middle", "font-size": 10.5, fill: "#68716b" }, istTime(t)));
+  }
+  if (o.ref) {
+    g.push(sv("line", { x1: m.l, x2: W - m.r, y1: Y(o.ref.v), y2: Y(o.ref.v), stroke: "#68716b", "stroke-width": 1, "stroke-dasharray": "4 4" }));
+    g.push(sv("text", { x: m.l + 4, y: Y(o.ref.v) - 4, "text-anchor": "start", "font-size": 10.5, fill: "#68716b" }, o.ref.label));
+  }
+  const brk = (o.every || 60) * 3;
+  const last = [];
+  for (const s of o.series) {
+    let d = "", prev = null;
+    s.values.forEach((v, i) => {
+      if (v === null) { prev = null; return; }
+      const gap = prev !== null && o.t[i] - o.t[prev] > brk;
+      d += (prev === null || gap ? "M" : "L") + X(o.t[i]).toFixed(1) + " " + Y(v).toFixed(1) + " ";
+      prev = i;
+    });
+    g.push(sv("path", { d, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    const li = s.values.map((v, i) => (v === null ? -1 : i)).filter((i) => i >= 0).pop();
+    if (li !== undefined) last.push(sv("circle", { cx: X(o.t[li]), cy: Y(s.values[li]), r: 4, fill: s.color, stroke: "#fbfaf6", "stroke-width": 2 }));
+  }
+  g.push(...last);
+  const cross = sv("line", { y1: m.t, y2: H - m.b, stroke: "#68716b", "stroke-width": 1, visibility: "hidden" });
+  const dots = o.series.map((s) => sv("circle", { r: 4, fill: s.color, stroke: "#fbfaf6", "stroke-width": 2, visibility: "hidden" }));
+  const hit = sv("rect", { x: m.l, y: m.t, width: pw, height: ph + m.b, fill: "transparent" });
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": `${o.title}: ${o.series.map((s) => s.name).join(", ")}` }, g, cross, dots, hit);
+  const tip = h("div", { class: "ctip", style: "display:none" });
+  hit.addEventListener("mousemove", (e) => {
+    const r = svg.getBoundingClientRect(), px = ((e.clientX - r.left) / r.width) * W;
+    const tt = t0 + ((px - m.l) / pw) * (t1 - t0);
+    let bi = 0;
+    for (let i = 1; i < o.t.length; i++) if (Math.abs(o.t[i] - tt) < Math.abs(o.t[bi] - tt)) bi = i;
+    const x = X(o.t[bi]);
+    cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
+    o.series.forEach((s, k) => {
+      const v = s.values[bi];
+      dots[k].setAttribute("visibility", v === null ? "hidden" : "visible");
+      if (v !== null) { dots[k].setAttribute("cx", x); dots[k].setAttribute("cy", Y(v)); }
+    });
+    tip.replaceChildren(h("b", {}, istTime(o.t[bi], true)), ...o.series.flatMap((s) => [h("br"), `${o.series.length > 1 ? s.name + ": " : ""}${fmt(s.values[bi])}${o.unit ? " " + o.unit : ""}`]));
+    tip.style.display = "block";
+    const tw = tip.offsetWidth || 120, left = Math.min(Math.max((x / W) * r.width - tw / 2, 0), r.width - tw);
+    tip.style.left = left + 10 + "px"; tip.style.top = "52px";
+  });
+  hit.addEventListener("mouseleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); dots.forEach((d) => d.setAttribute("visibility", "hidden")); });
+  if (o.series.length > 1 || o.legendAlways) {
+    wrap.append(h("div", { class: "lg" }, o.series.map((s) => {
+      const lastV = [...s.values].reverse().find((v) => v !== null);
+      return h("span", {}, h("i", { style: `background:${s.color}` }), `${s.name} `, h("b", {}, fmt(lastV)), o.unit ? ` ${o.unit}` : "");
+    })));
+  }
+  wrap.append(svg, tip);
+  return wrap;
+}
+
+function monTile(k, v, s) { return h("div", { class: "tile" }, h("div", { class: "k" }, k), h("div", { class: "v" }, v), h("div", { class: "s" }, s)); }
+
+function monSection(title, color, count, hint, rows, noneText, unavailable) {
+  const box = h("div", { class: "msec" },
+    h("div", { class: "mh" }, h("i", { style: `background:${color}` }), title, unavailable ? null : h("span", { class: "n" }, String(count))),
+    h("div", { class: "mhint" }, hint));
+  if (unavailable) box.append(h("div", { class: "msg", style: "padding:4px 0" }, unavailable));
+  else if (!rows.length) box.append(h("div", { class: "none" }, noneText));
+  else box.append(...rows);
+  return box;
+}
+
+function focusPair(r) { map.fitBounds([r.rear_pos, r.front_pos], { padding: [70, 70], maxZoom: 16 }); }
+
+function monitorPanel(live, hist) {
+  const n = live.now, s = hist.series, out = [];
+  out.push(h("div", { class: "mon-head" }, h("span", { class: "t" }, "Analytics Monitor"), h("span", { class: "livetag" }, "LIVE"),
+    h("div", { class: "seg" }, [[60, "1 h"], [180, "3 h"], [720, "12 h"], [1440, "24 h"]].map(([m, l]) =>
+      h("button", { class: monRange === m ? "on" : "", onclick: () => { monRange = m; refreshMonitor(); } }, l)))));
+  if (!live.live) { out.push(h("div", { class: "msg" }, "Live data is not running, so there is nothing to monitor.")); return out; }
+  const tr = n.traffic;
+  out.push(h("div", { class: "tiles" },
+    monTile("Buses running", n.buses.toLocaleString(), `${n.moving.toLocaleString()} moving · ${n.standing.toLocaleString()} standing${n.stale ? ` · ${n.stale.toLocaleString()} no signal` : ""}`),
+    monTile("Traffic number", tr === null ? "–" : `x${tr}`, tr === null ? "warming up" : tr < 1.1 ? "about normal" : tr < 1.3 ? "a little slower than usual" : "slower than usual"),
+    monTile("Average speed", n.mean_kmh === null ? "–" : `${n.mean_kmh} km/h`, "moving buses, from positions"),
+    monTile("Placed on a route", n.resolved_pct === null ? "–" : `${n.resolved_pct}%`, `${n.unresolved.toLocaleString()} unresolved`)));
+  const common = { t: s.t, every: hist.every_s };
+  out.push(lineChart({ ...common, title: "Traffic number", desc: "Observed ÷ normal stop-to-stop time of all buses, last 10 min. Above 1 = slower than usual.",
+    series: [{ name: "traffic number", color: C_GREEN, values: s.traffic }], digits: 2, ref: { v: 1, label: "1 = normal" }, legendAlways: false,
+    emptyText: "No traffic number yet: it appears once the AI engine has about 100 measurements." }));
+  out.push(lineChart({ ...common, title: "Buses on the road", desc: "Buses that sent a position, split into moving and standing (under 15 m in 2 min).",
+    series: [{ name: "moving", color: C_GREEN, values: s.moving }, { name: "standing", color: C_AMBER, values: s.standing }], zero: true }));
+  out.push(lineChart({ ...common, title: "Average speed of moving buses", desc: "Calculated from the last positions of each bus.",
+    series: [{ name: "speed", color: C_GREEN, values: s.mean_kmh }], unit: "km/h", digits: 1, zero: true }));
+  out.push(lineChart({ ...common, title: "Feed health: age of the last ping", desc: "How old the newest position of a bus is. A rising line means the feed is slow or buses lost signal.",
+    series: [{ name: "median", color: C_GREEN, values: s.ping_p50_s }, { name: "90th percentile", color: C_AMBER, values: s.ping_p90_s }], unit: "s", zero: true }));
+
+  // alert lists
+  const sr = live.slow_routes, bn = live.bunching, hl = live.halted;
+  out.push(monSection("Slow routes now", C_AMBER, sr.routes.length, sr.available
+    ? `Observed ÷ normal time between stops, last ${sr.window_min} min (at least ${sr.min_events} measurements). City now x${sr.city_ratio}. ${sr.routes_with_data} routes have enough data.` : "", 
+    sr.routes.map((r) => h("div", { class: "mrow", onclick: () => openRoute(r) },
+      h("div", { class: "a" }, `Route ${r.route}`), h("div", { class: "r" }, `x${r.ratio}`),
+      h("div", { class: "b" }, `${r.events} measurements · ${r.buses_now} bus${r.buses_now === 1 ? "" : "es"} now` + (r.vs_city ? ` · ${r.vs_city}× the city` : "")))),
+    "No route is clearly slower than usual right now.", sr.available ? null : `Not available yet: ${sr.reason}.`));
+  const pairRow = (r, long) => h("div", { class: "mrow", onclick: () => focusPair(r) },
+    h("div", { class: "a" }, `Route ${r.route} towards ${r.headsign}`), h("div", { class: "r" }, `${r.gap_min} min`),
+    h("div", { class: "b" }, `${r.rear} behind ${r.front}: ${r.gap_min} min apart (${r.gap_m.toLocaleString()} m), usual ${r.usual_min} min` + (r.time_from_history ? "" : " · rough time")),
+    h("button", { class: "go", onclick: (e) => { e.stopPropagation(); openRoute(r); } }, "open route"));
+  out.push(monSection("Bunched buses", "#d08a1f", bn.n_bunched, bn.available
+    ? `Two buses of one route and direction closer than ${Math.round(bn.bunch_below * 100)}% of the usual gap. Amber on the map. ${bn.routes_checked} routes checked.` : "",
+    bn.bunched.map((r) => pairRow(r, false)), "No bunching right now.", bn.available ? null : `Not available: ${bn.reason}.`));
+  out.push(monSection("Possible long gaps", "#2b5f9e", bn.n_long_gaps, bn.available
+    ? `Neighbouring buses more than ${bn.long_above}× the usual gap apart. Only possible: a bus missing from the feed looks the same. Blue dashed on the map.` : "",
+    bn.long_gaps.map((r) => pairRow(r, true)), "No long gaps right now.", bn.available ? null : `Not available: ${bn.reason}.`));
+  out.push(monSection("Halted buses", "#b3342b", hl.n_halted,
+    `Within ${hl.radius_m} m for ${hl.min_minutes} min or more, not at the start or end of the route (${hl.n_at_route_ends} waiting there are left out: terminal queues). Red rings on the map.`,
+    hl.halted.map((r) => h("div", { class: "mrow", onclick: () => { map.setView([r.lat, r.lon], 16); } },
+      h("div", { class: "a" }, `${r.vehicle} · route ${r.route}`), h("div", { class: "r" }, `${r.minutes} min`),
+      h("div", { class: "b" }, `towards ${r.headsign} · ${r.progress_pct}% of route · last ping ${r.ping_age_s}s ago`),
+      h("button", { class: "go", onclick: (e) => { e.stopPropagation(); locateBus(r.vehicle); } }, "open bus"))),
+    "No bus has been standing in one place for long."));
+
+  // table view of the same history
+  const idx = s.t.map((_, i) => i).slice(-15).reverse();
+  out.push(h("details", { class: "all" }, h("summary", {}, "Table of the last measurements"),
+    h("table", {}, h("tr", {}, ["time", "buses", "moving", "standing", "traffic", "km/h"].map((c) => h("td", {}, c))),
+      idx.map((i) => h("tr", {}, [istTime(s.t[i], true), s.buses[i], s.moving[i], s.standing[i], s.traffic[i] ?? "–", s.mean_kmh[i] ?? "–"].map((c) => h("td", {}, String(c))))))));
+  out.push(h("div", { class: "monnote" }, `One measurement per ${Math.round(hist.every_s)} s is saved in ${live.recorder.folder} (the last 24 h are read back after a restart). The numbers are live positions, not the timetable.`
+    + (live.recorder.write_error ? " Could not write the file: " + live.recorder.write_error : "")));
+  return out;
+}
+
+function drawMonitorMap(live, all) {
+  drawLayer.clearLayers(); busMgr.clear();
+  allMgr.sync(all.buses, true);
+  const ring = (ll, col) => L.circleMarker(ll, { radius: 10, color: col, weight: 3, fill: false, interactive: false }).addTo(drawLayer);
+  const pair = (r, col, dash) => {
+    L.polyline([r.rear_pos, r.front_pos], { color: col, weight: 4, opacity: 0.9, dashArray: dash ? "6 6" : null, interactive: false }).addTo(drawLayer);
+    ring(r.rear_pos, col); ring(r.front_pos, col);
+  };
+  for (const r of live.bunching.bunched) pair(r, "#d08a1f", false);
+  for (const r of live.bunching.long_gaps) pair(r, "#2b5f9e", true);
+  for (const r of live.halted.halted) ring([r.lat, r.lon], "#b3342b");
+}
+
+async function refreshMonitor() {
+  if (!$("#pane-monitor").classList.contains("active")) return;
+  const seq = ++monSeq;
+  let live, hist, all;
+  try { [live, hist, all] = await Promise.all([getJSON("/monitor/live"), getJSON("/monitor/history?minutes=" + monRange), getJSON("/buses")]); }
+  catch (e) { if (seq === monSeq) $("#mview").replaceChildren(h("div", { class: "msg err" }, "Could not load the monitor: " + e.message)); return; }
+  if (seq !== monSeq) return;
+  monCache = { live, hist, all };
+  drawMonitorMap(live, all);
+  $("#mview").replaceChildren(...monitorPanel(live, hist));
+}
+let monResize = 0;
+window.addEventListener("resize", () => { clearTimeout(monResize); monResize = setTimeout(() => { if (monCache && $("#pane-monitor").classList.contains("active")) $("#mview").replaceChildren(...monitorPanel(monCache.live, monCache.hist)); }, 200); });
+
 // ---------------------------------------------------------------- tabs
 function showTab(name) {
-  for (const t of ["buses", "plan", "board", "feed"]) {
-    $("#tab-" + t).classList.toggle("active", t === name);
+  for (const t of ["buses", "plan", "board", "feed", "monitor"]) {
+    const tb = $("#tab-" + t);
+    if (tb) tb.classList.toggle("active", t === name);
     $("#pane-" + t).classList.toggle("active", t === name);
   }
+  $("#monbtn").classList.toggle("open", name === "monitor");
+  $("#monlabel").textContent = name === "monitor" ? "Close Analytics Monitor" : "Open Analytics Monitor";
+  if (name !== "monitor") prevTab = name;
   clearInterval(boardTimer);
   clearInterval(planTimer);
   clearInterval(busesTimer);
   clearInterval(feedTimer);
+  clearInterval(monTimer);
   drawLayer.clearLayers();
   busMgr.clear();
   allMgr.clear();
   stopMgr.clear();
-  if (name === "feed") {
+  if (name === "monitor") {
+    setPick(null);
+    monTimer = setInterval(refreshMonitor, 15000);
+    refreshMonitor();
+  } else if (name === "feed") {
     setPick(null);
     feedTimer = setInterval(refreshFeed, 15000);
     refreshFeed();
@@ -1097,6 +1360,7 @@ function showTab(name) {
 }
 $("#tab-buses").onclick = () => showTab("buses");
 $("#tab-feed").onclick = () => showTab("feed");
+$("#monbtn").onclick = () => showTab($("#pane-monitor").classList.contains("active") ? prevTab : "monitor");
 $("#unres").onclick = () => showTab("feed");
 $("#tab-plan").onclick = () => showTab("plan");
 $("#tab-board").onclick = () => showTab("board");
@@ -1165,6 +1429,7 @@ async function refreshLive() {
       if ($("#pane-board").classList.contains("active")) loadBoard(false);
       else if ($("#pane-buses").classList.contains("active")) refreshBuses();
       else if ($("#pane-feed").classList.contains("active")) refreshFeed();
+      else if ($("#pane-monitor").classList.contains("active")) refreshMonitor();
       else refreshPlanLive();
     }
     lastSnap = f.snapshots;

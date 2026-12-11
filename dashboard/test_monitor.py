@@ -163,10 +163,110 @@ check(not m.slow_routes(now)["available"] and "warming" in m.slow_routes(now)["r
 f.ai = None
 check(not m.slow_routes(now)["available"] and "AI engine" in m.slow_routes(now)["reason"], "slow routes: not available without the AI engine")
 
+# ---- hotspots and "now vs usual" speed (faked stop-to-stop times of the AI engine)
+import threading  # noqa: E402
+pat0 = next(pp for pp in d.static.patterns[rid2] if len(pp.stop_ids) >= 12)
+ba_pat = SimpleNamespace(stop_ids=pat0.stop_ids, stop_prog=pat0.cum)
+long_k = [k for k in range(3, len(pat0.stop_ids) - 4) if pat0.cum[k + 1] - pat0.cum[k] >= 150]
+check(len(long_k) >= 4, f"test setup: the demo route has {len(long_k)} usable stretches of 150 m or more")
+kA, kB, kC, kD = long_k[:4]
+segs = deque()
+def seg(k, vid, ratio, dur=100.0, t=now - 300, rid=rid2): segs.append((t, rid, k, dur, ratio, vid))
+for i in range(5): seg(kA, f"bus{i}", 2.0, dur=160.0)                    # a real hotspot: 5 buses, 2x slower
+for i in range(3): seg(kB, f"bus{i}", 2.5)                               # only 3 measurements: too few
+for i in range(6): seg(kC, "same_bus", 2.0)                              # many measurements but one bus
+for i, r in enumerate([3.0, 3.0, 1.0, 1.0, 1.0]): seg(kD, f"bus{i}", r)  # mean 1.8 but median 1.0: one pair of very slow buses only
+for i in range(8): seg(1, f"bus{i}", 3.0)                                # near the start of the route: terminal area, left out
+for i in range(6): seg(kA, f"old{i}", 3.0, t=now - 3000)                 # older than 20 minutes: not counted
+for i in range(10): seg(long_k[-1], f"fast{i}", 0.8, dur=30.0)           # fast, not a hotspot
+f.ai_warm_min = 1
+f.ai = SimpleNamespace(status=lambda t: {"city_ratio_10min": 1.25, "events_10min": 300}, last_now=now, lock=threading.RLock(),
+                       pats={rid2: ba_pat}, events=SimpleNamespace(route={}, segs=segs))
+hs = m.hotspots(now)
+check(hs["available"] and hs["n_hotspots"] == 1, f"hotspots: only the stretch with 5 buses and a high mean AND median is found ({hs['n_hotspots']})")
+h0 = hs["hotspots"][0]
+check(h0["events"] == 5 and h0["buses"] == 5 and h0["ratio"] == 2.0, "hotspots: counts and mean ratio of the stretch")
+check(h0["from_stop"] == pat0.names[kA] and h0["to_stop"] == pat0.names[kA + 1], "hotspots: the names of the two stops")
+check(abs(h0["vs_city"] - 1.6) < 0.01, "hotspots: compared with the city number (2.0 / 1.25)")
+check(len(h0["line"]) >= 2 and h0["lat"] is not None, "hotspots: a line for the map and a middle point")
+m_ = pat0.cum[kA + 1] - pat0.cum[kA]
+check(abs(h0["speed_kmh"] - m_ / 160 * 3.6) < 0.1 and abs(h0["usual_kmh"] - m_ / 80 * 3.6) < 0.1, "hotspots: speed now and usual speed of the stretch (normal time = time / ratio)")
+check(h0["length_m"] == int(m_) and h0["routes"] and h0["route_id"] == rid2, "hotspots: length, routes and route id (for 'open route')")
+f.ai_warm_min = 1000
+check(not m.hotspots(now)["available"] and "warming" in m.hotspots(now)["reason"], "hotspots: not available until the AI is warm")
+f.ai_warm_min = 1
+segs_2 = deque(s for s in segs if s[2] != kA)
+f.ai.events.segs = segs_2
+check(m.hotspots(now)["n_hotspots"] == 0, "hotspots: none when no stretch qualifies")
+
+# the line of a stretch follows the road shape when the route has one
+stops_s = {"S0": ("A", 28.600, 77.200), "S1": ("B", 28.600, 77.210), "S2": ("C", 28.600, 77.220)}
+line_lat = [28.600, 28.604, 28.604, 28.600, 28.600]                      # a bend between stop S0 and S1, then straight on
+line_lon = [77.200, 77.203, 77.207, 77.210, 77.220]
+shape_pat = ex.Pattern("SH", "0", "head", ["S0", "S1", "S2"], stops_s, line=(line_lat, line_lon), stop_prog=[0.0, 1.0, 2.0])
+real_prog = [shape_pat.project(stops_s[s][1], stops_s[s][2])[1] for s in ("S0", "S1", "S2")]            # progress of each stop along the road line
+shape_pat = ex.Pattern("SH", "0", "head", ["S0", "S1", "S2"], stops_s, line=(line_lat, line_lon), stop_prog=real_prog)
+check(shape_pat.geometry == "shape", "test setup: a pattern with a road shape")
+d.static.patterns["SH"].append(shape_pat)
+d.static.stops.update(stops_s)
+ln = m._stretch_line("SH", "S0", "S1")
+check(ln is not None and len(ln) >= 3 and ln[0] == [28.6, 77.2], f"stretch line: follows the road shape ({len(ln)} points, starts at stop A)")
+check(m._stretch_line("SH", "S1", "S2")[-1] == [28.6, 77.22], "stretch line: the second stretch ends at its last stop")
+check(m._stretch_line("nope", "S0", "S1") == [[28.6, 77.2], [28.6, 77.21]] and m._stretch_line("nope", "x", "y") is None,
+      "stretch line: straight line between the stops when the route is unknown, nothing when the stops are unknown")
+del d.static.patterns["SH"]
+for s_ in stops_s:
+    del d.static.stops[s_]
+
+# now vs usual speed
+sp_path = tmp / "speed_by_hour.csv"
+hr, wk = m._when(now)
+sp_path.write_text("daytype,hour,median_kmh,p25_kmh,p75_kmh,observations,days\n" + f"{'weekend' if wk else 'weekday'},{hr},20.0,14.0,26.0,9000,6\n")
+m.speed_table = monitor.SpeedTable(sp_path)
+check(m.speed_table.loaded and m.speed_table.get(wk, hr)["median"] == 20.0 and m.speed_table.get(not wk, hr) is None, "usual speed: table read, other day type unknown")
+segs3 = deque()
+L = pat0.cum[kA + 1] - pat0.cum[kA]
+for i in range(60): segs3.append((now - 100, rid2, kA, L / (15 / 3.6), 1.0, f"b{i}"))      # 60 stop pairs at 15 km/h
+for i in range(5): segs3.append((now - 100, rid2, 1, 10.0, 1.0, f"e{i}"))                  # near the route start: left out
+segs3.append((now - 100, rid2, kA, L / (200 / 3.6), 1.0, "gps"))                            # 200 km/h: an error, left out
+f.ai.events.segs = segs3
+sn = m.speed_now(now)
+check(sn["available"] and sn["n"] == 60 and abs(sn["now_kmh"] - 15.0) < 0.1, f"speed now: median of the 60 valid stop pairs = {sn['now_kmh']} km/h")
+check(sn["usual_kmh"] == 20.0 and sn["pct_vs_usual"] == -25.0 and sn["p25_kmh"] == 14.0 and sn["table_days"] == 6, "speed now: 25% below the usual 20 km/h")
+f.ai.events.segs = deque(list(segs3)[:10])
+sn = m.speed_now(now)
+check(not sn["available"] and sn["now_kmh"] is None and "only 10" in sn["reason"], "speed now: too few stop pairs = not available, with the reason")
+f.ai.events.segs = segs3
+m.speed_table = monitor.SpeedTable(None)
+sn = m.speed_now(now)
+check(sn["available"] and sn["now_kmh"] == 15.0 and sn["usual_kmh"] is None and "build_speed_by_hour" in sn["reason"], "speed now: no usual table = the speed is shown, with a hint")
+m.speed_table = monitor.SpeedTable(sp_path)
+
+# the new numbers are recorded every minute
+row = m.sample(now + 200)
+check(row["sect_kmh"] == 15.0 and row["usual_kmh"] == 20.0 and row["hotspots"] == 0, "recorder: speed now, usual speed and hotspot count are in the row")
+check(m.measure(now)["bunched"] is None or isinstance(m.measure(now)["bunched"], int), "recorder: the bunched count is a number, or empty when unknown")
+
+# a file of the previous version (13 columns) is upgraded, not broken
+old = tmp / "old_live"
+old.mkdir()
+mo = Monitor(d, 60, old)
+pf = mo._file(now)
+old_cols = monitor.COLUMNS[:13]
+pf.write_text(",".join(old_cols) + "\n" + ",".join(str(x) for x in [now - 600, 100, 80, 20, 0, 0, 100.0, 10, 20, "", 0, 18.0, 0]) + "\n")
+mo.sample(now)
+rows_ = list(csv.DictReader(open(pf)))
+check(len(rows_) == 2 and list(rows_[0]) == monitor.COLUMNS, "old file: the header is upgraded to the new columns")
+check(rows_[0]["buses"] == "100" and rows_[0]["sect_kmh"] == "" and rows_[1]["buses"] == str(len(f.buses)), "old file: old rows are kept (new cells empty), the new row is added")
+mo2 = Monitor(d, 60, old)
+check(mo2.load(now + 5) == 2 and mo2.rows[0]["sect_kmh"] is None, "old file: it is read back after the upgrade")
+f.ai = None
+
 # ---- everything for the pane
 f.assignment = orig_assignment
 lv = d.monitor_live()
-check({"now", "slow_routes", "bunching", "halted", "recorder", "live"} <= set(lv), "monitor_live: all parts are there")
+check({"now", "slow_routes", "bunching", "halted", "hotspots", "speed", "recorder", "live"} <= set(lv), "monitor_live: all parts are there")
+check(not lv["hotspots"]["available"] and not lv["speed"]["available"], "monitor_live: hotspots and speed are 'not available' without the AI engine")
 check(d.monitor_live() is lv, "monitor_live: cached until the next feed snapshot")
 f.snap += 1
 check(d.monitor_live() is not lv, "monitor_live: refreshed after a new snapshot")

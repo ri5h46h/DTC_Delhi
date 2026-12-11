@@ -11,8 +11,9 @@ The features of the terminal explorer are moved here one by one. Monitoring and 
 | API | `app.py` | FastAPI wrapper: `/buses`, `/buses/search`, `/bus`, `/stops/in`, `/feed/check`, `/buses/unresolved`, `/routes`, `/route/detail`, `/live/stop`, `/stops`, `/stops/near`, `/route/pattern`, `/plan`, `/journeys`, `/monitor/live`, `/monitor/history`, `/live/status`, `/health`, docs at `/docs` |
 | Page | `web/index.html` | The hackathon page (same look), Leaflet map, tabs: Buses (opens first), Plan a trip, Stop board, Feed check, and the Analytics Monitor (button on the map) |
 | Start | `run.py` | `--demo`, `--no-ai`, `--using-otd`, `--no-shapes`, `--gtfs`, `--models`, `--eta-table`, `--headways`, `--monitor-every`, `--refresh`, `--port` |
-| Live monitor | `monitor.py` | Saves one measurement of the whole feed every minute (`data/live_monitor/<date>.csv`) and finds slow routes, bunched buses, long gaps and halted buses |
-| Tests | `test_core.py`, `test_planner.py`, `test_monitor.py` | 77, 41 and 38 checks in demo mode |
+| Live monitor | `monitor.py` | Saves one measurement of the whole feed every minute (`data/live_monitor/<date>.csv`) and finds slow road stretches (hotspots), slow routes, bunched buses, long gaps and halted buses; compares the speed now with the usual speed of the hour |
+| Usual speed | `build_speed_by_hour.py` | Makes `data/speed_by_hour.csv` (median speed per hour, weekday / weekend) from our collected days. Used for "now vs usual" |
+| Tests | `test_core.py`, `test_planner.py`, `test_monitor.py` | 77, 41 and 63 checks in demo mode |
 
 ## Buses tab (like the map, `r` key and bus panel of the terminal explorer)
 
@@ -36,6 +37,8 @@ Opens in the side pane. The button turns into "Close Analytics Monitor" and goes
 
 - **Tiles:** buses running (moving / standing / no signal), traffic number, average speed, share of buses placed on a route.
 - **Charts** (range 1 h / 3 h / 12 h / 24 h, hover for exact values): traffic number, buses on the road, average speed of moving buses, feed health (age of the last ping, median and 90th percentile).
+- **Hotspots (slow road stretches):** one stop to the next, all routes pooled. A stretch is a hotspot when at least 4 stop-to-stop times from 3 or more different buses in the last 20 minutes are on average 50% slower than normal (and the median at least 30% slower, so one pair of very slow buses is not enough). The first and last 3 stops of a route are left out. Shown as a purple line on the road with its ratio on the map, and in a list with speed now against usual speed, length, buses and routes. Needs the AI engine to be warm.
+- **Speed vs usual:** the median speed of the stop pairs buses finished in the last 20 minutes (it includes standing at stops, same rules as `analytics/monitor_analytics.py`) against the usual speed of this hour, weekday or weekend. A tile and a chart (dashed line = usual). The usual speed comes from `data/speed_by_hour.csv`: make it once with `uv run python dashboard/build_speed_by_hour.py`. Without it the speed is still shown, without the usual line.
 - **Slow routes now:** routes whose buses take longer than usual between stops (needs the AI engine to be warm).
 - **Bunched buses:** two buses of one route and direction closer than 25% of the usual gap (amber on the map). **Possible long gaps:** neighbours more than 2x the usual gap apart (blue dashed). Both need `data/headways.csv.gz`. A gap can also mean a bus is missing from the feed, so it says "possible".
 - **Halted buses:** in the same 30 m for 5 minutes or more, not at the start or end of the route (those are terminal queues and are counted separately).
@@ -64,6 +67,7 @@ and only when the AI engine (`models/`) is loaded. It is the same idea as in the
 
     uv add fastapi uvicorn                           # once
     uv run python dashboard/build_headways.py        # once, and again when new runs are collected (small output file)
+    uv run python dashboard/build_speed_by_hour.py   # once, and again when new runs are collected (usual speed by hour)
     uv run python dashboard/test_core.py             # tests (no keys needed)
     uv run python dashboard/test_planner.py
     uv run python dashboard/test_monitor.py

@@ -24,7 +24,7 @@ Usage from the explorer (Stage B):
     table = eng.predict(now=time.time())                              # one row per bus and next stop (1..6 stops ahead)
 """
 import bisect, json, math, pickle, threading
-from collections import defaultdict
+from collections import defaultdict, deque
 from pathlib import Path
 
 import numpy as np
@@ -108,9 +108,16 @@ class Events:
     def __init__(self, record=False, keep_s=3600.0):
         self.all, self.route, self.n = EventStore(keep_s), defaultdict(lambda: EventStore(keep_s)), 0
         self.log = [] if record else None          # (route_id, t_end, ratio) of every event, only for the replay test
+        self.keep_s = keep_s
+        self.segs = deque()                        # (t_end, route_id, from stop index, seconds, ratio, vehicle): which stop pair, for the dashboard hotspots
 
-    def add(self, route_id, t_end, ratio):
+    def add(self, route_id, t_end, ratio, seg=None):
+        """seg = (index of the first stop, seconds between the two stops, vehicle id), optional: kept only for the dashboard (hotspots, speed)."""
         self.all.add(t_end, ratio); self.route[route_id].add(t_end, ratio); self.n += 1
+        if seg is not None:
+            self.segs.append((t_end, route_id, seg[0], seg[1], ratio, seg[2]))
+            while self.segs and self.segs[0][0] < t_end - self.keep_s:
+                self.segs.popleft()
         if self.log is not None:
             self.log.append((route_id, t_end, ratio))
 
@@ -345,7 +352,7 @@ class LiveETA:
             d = t - run.last_arr[1]
             m = self.med.get((g.route, k - 1))
             if 3 <= d <= 600 and m:
-                self.events.add(g.route, t, min(max(d / m, 0.3), 3.0))
+                self.events.add(g.route, t, min(max(d / m, 0.3), 3.0), (k - 1, d, g.vid))
         run.last_arr = (k, t)
 
     # ------------------------------------------------------------ step 5-6: the model inputs

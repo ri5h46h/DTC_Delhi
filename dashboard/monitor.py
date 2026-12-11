@@ -11,6 +11,10 @@ What it does
   * BUNCHING     two buses of the same route and direction that are much closer in TIME than the usual gap (default: under 25%).
   * LONG GAPS    two neighbouring buses much farther apart than the usual gap (default: over 2x). Only "possible": a bus that is
                  missing from the feed looks like a gap.
+  * HOTSPOTS     road stretches (one stop to the next) where the buses of ALL routes together took clearly longer than normal in the
+                 last 20 minutes (from the AI engine's stop-to-stop times; needs several buses, so one slow bus is not a hotspot).
+  * NOW vs USUAL the median speed of the stop pairs finished in the last 20 minutes against the usual speed of this hour
+                 (data/speed_by_hour.csv, dashboard/build_speed_by_hour.py; same definition, so the two can be compared).
   * HALTED       a bus that stayed within 30 m for 5 minutes or more, not at the start or end of its route (terminal queues,
                  driver breaks and parking look the same, so these are "halted", not "jammed").
 
@@ -29,7 +33,7 @@ import numpy as np
 
 IST = 19800
 COLUMNS = ["t", "buses", "moving", "standing", "stale", "unresolved", "resolved_pct", "ping_p50_s", "ping_p90_s",
-           "traffic", "traffic_events", "mean_kmh", "fallback"]
+           "traffic", "traffic_events", "mean_kmh", "fallback", "sect_kmh", "usual_kmh", "hotspots", "bunched"]
 KEEP_ROWS = 24 * 60
 
 FRESH_S = 120            # a bus not heard from for longer is not used for bunching / halted
@@ -43,20 +47,57 @@ HALT_MIN_S = 300
 SLOW_RATIO = 1.25
 SLOW_MIN_EVENTS = 6
 CITY_SPEED_MAX_KMH = 80
+HOT_WINDOW_S = 1200      # hotspots and "now" speed use the stop-to-stop times of the last 20 minutes
+HOT_MIN_EVENTS = 4       # a stretch needs this many stop-to-stop times ...
+HOT_MIN_BUSES = 3        # ... from this many different buses
+HOT_RATIO = 1.5          # mean observed / normal time of the stretch at least this (1.5 = 50% slower)
+HOT_MEDIAN = 1.3         # and the median at least this, so one very slow bus cannot make a hotspot
+HOT_MIN_M = 150          # shorter stretches are timed too coarsely
+SPEED_MIN_N = 40         # "now" speed needs this many finished stop pairs
+END_STOPS = 2            # first and last 3 stops of a route are left out (same as monitor_analytics.py)
+MAX_SEG_KMH = 80
 
 
 def _num(x):
     return None if x is None or (isinstance(x, float) and not math.isfinite(x)) else x
 
 
+class SpeedTable:
+    """Usual speed of every hour (data/speed_by_hour.csv, made by dashboard/build_speed_by_hour.py)."""
+
+    def __init__(self, path=None):
+        self.rows = {}
+        p = Path(path) if path else None
+        if p and p.exists():
+            try:
+                import pandas as pd
+                df = pd.read_csv(p)
+                for r in df.itertuples():
+                    self.rows[(r.daytype == "weekend", int(r.hour))] = {"median": float(r.median_kmh), "p25": float(r.p25_kmh), "p75": float(r.p75_kmh),
+                                                                        "obs": int(r.observations), "days": int(r.days)}
+            except Exception:
+                self.rows = {}
+
+    @property
+    def loaded(self):
+        return bool(self.rows)
+
+    def get(self, weekend, hour):
+        return self.rows.get((bool(weekend), int(hour) % 24))
+
+
 class Monitor:
-    def __init__(self, dash, every_s=60.0, folder=None, keep_rows=KEEP_ROWS):
+    def __init__(self, dash, every_s=60.0, folder=None, keep_rows=KEEP_ROWS, speed_path=None):
         from dashboard.planner import Headways
         self.dash = dash
         self.every_s = float(every_s)
         self.folder = Path(folder) if folder else Path(dash.headways_path).parent / "live_monitor"
         self.rows = deque(maxlen=keep_rows)
         self.headways = Headways(dash.headways_path)
+        self.speed_table = SpeedTable(speed_path or Path(dash.headways_path).parent / "speed_by_hour.csv")
+        self._sections = {}                # (route_id, from stop index) -> what we know about that stop pair
+        self._lines = {}                   # (route_id, stop a, stop b) -> road line of the stretch
+        self._header_ok = set()
         self.anchor = {}                   # vehicle -> (lat, lon, ping time since it has been within HALT_RADIUS_M)
         self._snap = -1
         self._last_sample = 0.0
@@ -100,10 +141,30 @@ class Monitor:
         self._loaded = True
         return len(rows)
 
+    def _ensure_header(self, p):
+        """A file of an older version has fewer columns: rewrite it once with the current columns (old rows get empty cells)."""
+        if p in self._header_ok or not p.exists():
+            self._header_ok.add(p)
+            return
+        with open(p, newline="") as fh:
+            rows = list(csv.reader(fh))
+        if rows and rows[0] != COLUMNS and set(rows[0]) <= set(COLUMNS):
+            head = rows[0]
+            tmp = p.with_suffix(".tmp")
+            with open(tmp, "w", newline="") as fh:
+                w = csv.writer(fh)
+                w.writerow(COLUMNS)
+                for r in rows[1:]:
+                    d = dict(zip(head, r))
+                    w.writerow([d.get(c, "") for c in COLUMNS])
+            tmp.replace(p)
+        self._header_ok.add(p)
+
     def _append_file(self, row):
         try:
             p = self._file(row["t"])
             p.parent.mkdir(parents=True, exist_ok=True)
+            self._ensure_header(p)
             new = not p.exists()
             with open(p, "a", newline="") as fh:
                 w = csv.writer(fh)
@@ -161,10 +222,20 @@ class Monitor:
         from dashboard import core
         return core.ex
 
-    def measure(self, now=None):
-        """The numbers of the city pulse right now."""
+    def measure(self, now=None, parts=None):
+        """The numbers of the city pulse right now. parts = already computed {"speed", "hotspots", "bunching"} (live() has them)."""
         d, f = self.dash, self.dash.fleet
         now = time.time() if now is None else now
+        parts = parts or {}
+
+        def part(name, fn):
+            if name in parts:
+                return parts[name]
+            try:
+                return fn(now)
+            except Exception:
+                return None
+        sp, hs, bn = part("speed", self.speed_now), part("hotspots", self.hotspots), part("bunching", self.bunching)
         buses = list(f.buses.values())
         n = len(buses)
         from dashboard.core import STALE_S
@@ -186,7 +257,10 @@ class Monitor:
                 "ping_p90_s": round(float(np.percentile(ages, 90)), 1) if n else None,
                 "traffic": None if tf is None else round(tf, 3), "traffic_events": tn,
                 "mean_kmh": round(float(np.mean(speeds)), 1) if speeds else None,
-                "fallback": 1 if d._on_fallback() else 0}
+                "fallback": 1 if d._on_fallback() else 0,
+                "sect_kmh": sp.get("now_kmh") if sp else None, "usual_kmh": sp.get("usual_kmh") if sp else None,
+                "hotspots": hs["n_hotspots"] if hs and hs.get("available") else None,
+                "bunched": bn["n_bunched"] if bn and bn.get("available") else None}
 
     def sample(self, now=None):
         row = self.measure(now)
@@ -208,6 +282,134 @@ class Monitor:
     def _when(self, now):
         ist = datetime.fromtimestamp(now + IST, timezone.utc)
         return ist.hour, ist.weekday() >= 5
+
+    # ------------------------------------------------------------------ stop-to-stop times of the AI engine: hotspots and speed
+    def _recent_segs(self, ts, window):
+        """(t_end, route_id, from stop index, seconds, ratio, vehicle) of the stop pairs finished in the last `window` seconds."""
+        ai = self.dash.fleet.ai
+        with ai.lock:
+            segs = list(ai.events.segs)
+        return [s for s in segs if ts - window <= s[0] <= ts]
+
+    def _section(self, rid, k):
+        """What we know about the stop pair k -> k+1 of a route_id (cached): stop ids, names, metres, and whether it is near a route end."""
+        key = (rid, k)
+        if key in self._sections:
+            return self._sections[key]
+        info = None
+        pat = self.dash.fleet.ai.pats.get(rid)
+        if pat is not None and 0 <= k and k + 1 < len(pat.stop_ids):
+            n, st = len(pat.stop_ids), self.dash.static.stops
+            a, b = pat.stop_ids[k], pat.stop_ids[k + 1]
+            info = {"a": a, "b": b, "na": st[a][0] if a in st else a, "nb": st[b][0] if b in st else b,
+                    "m": float(pat.stop_prog[k + 1] - pat.stop_prog[k]),
+                    "near_end": (k + 1) <= END_STOPS or (k + 1) >= n - 1 - END_STOPS}
+        self._sections[key] = info
+        return info
+
+    def _stretch_line(self, rid, a, b):
+        """Road line between stop a and the next stop b of a route_id, [[lat, lon], ...] (at most about 25 points)."""
+        key = (rid, a, b)
+        if key in self._lines:
+            return self._lines[key]
+        st = self.dash.static
+        line = None
+        for p in st.patterns.get(rid, []):
+            ids = p.stop_ids
+            for i in range(len(ids) - 1):
+                if ids[i] == a and ids[i + 1] == b:
+                    if p.geometry == "shape":
+                        c0, c1 = float(p.cum[i]), float(p.cum[i + 1])
+                        mid = [(float(la), float(lo)) for la, lo, c in zip(p.llat, p.llon, p.lcum) if c0 < c < c1]
+                        pts = [p.point_at(c0)[:2]] + mid + [p.point_at(c1)[:2]]
+                        step = max(1, len(pts) // 25)
+                        pts = pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])
+                        line = [[round(x, 6), round(y, 6)] for x, y in pts]
+                    else:
+                        line = [[round(float(p.lat[i]), 6), round(float(p.lon[i]), 6)], [round(float(p.lat[i + 1]), 6), round(float(p.lon[i + 1]), 6)]]
+                    break
+            if line:
+                break
+        if line is None and a in st.stops and b in st.stops:
+            line = [[round(st.stops[a][1], 6), round(st.stops[a][2], 6)], [round(st.stops[b][1], 6), round(st.stops[b][2], 6)]]
+        self._lines[key] = line
+        return line
+
+    def hotspots(self, now=None):
+        """Road stretches (stop to next stop, all routes pooled) that were clearly slower than normal in the last 20 minutes."""
+        d, f = self.dash, self.dash.fleet
+        tf, _n, why = d.traffic_factor()
+        if f.ai is None or tf is None:
+            return {"available": False, "reason": why, "hotspots": [], "n_hotspots": 0, "stretches_checked": 0}
+        ts = f.ai.last_now or (time.time() if now is None else now)
+        groups = {}
+        for t_end, rid, k, dur, ratio, vid in self._recent_segs(ts, HOT_WINDOW_S):
+            info = self._section(rid, k)
+            if info is None or info["near_end"] or info["m"] < HOT_MIN_M:
+                continue
+            groups.setdefault((info["a"], info["b"]), []).append((rid, dur, ratio, vid, info))
+        out = []
+        for (a, b), ev in groups.items():
+            if len(ev) < HOT_MIN_EVENTS or len({e[3] for e in ev}) < HOT_MIN_BUSES:
+                continue
+            ratios = np.array([e[2] for e in ev])
+            mean, med = float(ratios.mean()), float(np.median(ratios))
+            if mean < HOT_RATIO or med < HOT_MEDIAN:
+                continue
+            info = ev[0][4]
+            m = info["m"]
+            speed_now = m / float(np.mean([e[1] for e in ev])) * 3.6
+            speed_usual = m / float(np.median([e[1] / e[2] for e in ev])) * 3.6
+            by_route = {}
+            for e in ev:
+                by_route[e[0]] = by_route.get(e[0], 0) + 1
+            order = sorted(by_route, key=lambda r: -by_route[r])
+            line = self._stretch_line(order[0], a, b) or []
+            mid = line[len(line) // 2] if line else [None, None]
+            out.append({"from_stop": info["na"], "to_stop": info["nb"], "ratio": round(mean, 2), "vs_city": round(mean / tf, 2) if tf else None,
+                        "events": len(ev), "buses": len({e[3] for e in ev}), "routes": [d.static.label(r) for r in order[:4]], "n_routes": len(order),
+                        "speed_kmh": round(speed_now, 1), "usual_kmh": round(speed_usual, 1), "length_m": int(m),
+                        "route_id": order[0], "route": d.static.label(order[0]), "line": line, "lat": mid[0], "lon": mid[1]})
+        out.sort(key=lambda r: -((r["ratio"] - 1) * math.sqrt(r["events"])))
+        return {"available": True, "reason": None, "hotspots": out[:20], "n_hotspots": len(out), "stretches_checked": len(groups),
+                "window_min": HOT_WINDOW_S // 60, "min_events": HOT_MIN_EVENTS, "min_buses": HOT_MIN_BUSES, "threshold": HOT_RATIO,
+                "city_ratio": round(tf, 3)}
+
+    def speed_now(self, now=None):
+        """Median speed of the stop pairs finished in the last 20 minutes (same rules as the usual-speed table) against the usual speed of this hour."""
+        d, f = self.dash, self.dash.fleet
+        now = time.time() if now is None else now
+        hour, weekend = self._when(now)
+        out = {"available": False, "reason": None, "hour": hour, "weekend": bool(weekend), "now_kmh": None, "n": 0, "usual_kmh": None,
+               "p25_kmh": None, "p75_kmh": None, "pct_vs_usual": None, "table_days": None, "window_min": HOT_WINDOW_S // 60}
+        u = self.speed_table.get(weekend, hour)
+        if u:
+            out.update(usual_kmh=u["median"], p25_kmh=u["p25"], p75_kmh=u["p75"], table_days=u["days"])
+        if f.ai is None:
+            out["reason"] = "the stop-to-stop speed needs the AI engine (models/ folder)"
+            return out
+        ts = f.ai.last_now or now
+        v = []
+        for t_end, rid, k, dur, ratio, vid in self._recent_segs(ts, HOT_WINDOW_S):
+            info = self._section(rid, k)
+            if info is None or info["near_end"] or info["m"] < HOT_MIN_M or dur <= 0:
+                continue
+            kmh = info["m"] / dur * 3.6
+            if kmh <= MAX_SEG_KMH:
+                v.append(kmh)
+        out["n"] = len(v)
+        if len(v) < SPEED_MIN_N:
+            out["reason"] = f"only {len(v)} finished stop pairs in the last {HOT_WINDOW_S // 60} min so far (need {SPEED_MIN_N})"
+            return out
+        out["now_kmh"] = round(float(np.median(v)), 1)
+        if u is None:
+            out["reason"] = ("no usual speed for this hour yet: run  uv run python dashboard/build_speed_by_hour.py" if not self.speed_table.loaded
+                             else f"our collected days have too little data for {hour:02d}h on a {'weekend' if weekend else 'weekday'}")
+            out["available"] = True
+            return out
+        out["available"] = True
+        out["pct_vs_usual"] = round(100.0 * (out["now_kmh"] / u["median"] - 1.0), 0)
+        return out
 
     def slow_routes(self, now=None):
         d, f = self.dash, self.dash.fleet
@@ -311,8 +513,10 @@ class Monitor:
         if now is None and self._cache is not None and self._cache[0] == f.snap:
             return self._cache[1]
         t = time.time() if now is None else now
-        out = {"live": self.dash.source is not None, "server_time": t, "now": self.measure(t),
-               "slow_routes": self.slow_routes(t), "bunching": self.bunching(t), "halted": self.halted(t),
+        parts = {"speed": self.speed_now(t), "hotspots": self.hotspots(t), "bunching": self.bunching(t)}
+        out = {"live": self.dash.source is not None, "server_time": t, "now": self.measure(t, parts),
+               "slow_routes": self.slow_routes(t), "bunching": parts["bunching"], "halted": self.halted(t),
+               "hotspots": parts["hotspots"], "speed": parts["speed"],
                "recorder": {"every_s": self.every_s, "rows_in_memory": len(self.rows), "folder": str(self.folder),
                             "write_error": self.write_error}}
         if now is None:

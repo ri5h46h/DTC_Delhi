@@ -39,7 +39,7 @@ except ImportError:
 FEATURES = t2.FEATURES
 HMAX = 6                                     # the models were trained for 1..6 stops ahead
 # ---- rules of otd_collector.py (same as there; the collector checks pings before they are saved) ----
-BBOX = (28.20, 29.10, 76.60, 77.70)          # lat_min, lat_max, lon_min, lon_max
+BBOX = (27.90, 29.90, 76.30, 77.90)          # lat_min, lat_max, lon_min, lon_max  (same box as collector/otd_collector.py)
 MAX_AGE_S = 600                              # ping older than this = bus not live
 JUMP_KMH = 100                               # implied speed above this (and moved > 100 m) = gps_jump -> the ping is dropped by build_arrivals.py
 IST = 19800

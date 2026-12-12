@@ -292,7 +292,7 @@ Rule: **drop only what is unusable, flag what is suspicious.**
 |---|---|---|
 | `duplicate` | the bus has not sent a new position since the last poll (most rows) | no |
 | `stale` | last ping older than 600 s (parked, GPS off) | no |
-| `outside_area` | position outside the Delhi-NCR box (28.2-29.1 N, 76.6-77.7 E) | no |
+| `outside_area` | position outside the allowed box (27.9-29.9 N, 76.3-77.9 E: Delhi-NCR plus the interstate routes) | no |
 | `no_position`, `no_time`, `future_time` | missing or impossible values | no |
 | `gps_jump` | the bus seems to move faster than 100 km/h since its last ping | **yes, flagged** |
 

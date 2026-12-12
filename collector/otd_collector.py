@@ -40,7 +40,7 @@ TSTACK_PARAMS = {"agency": "delhi-buses", "category": "realtime_gtfs", "filename
 OTD_URL = "https://otd.delhi.gov.in/api/realtime/VehiclePositions.pb"              # key goes in the URL (?key=...)
 INTERVAL = 15                           # seconds between polls (the feeds update in bursts, see 'inspect')
 MIN_INTERVAL = 10
-BBOX = (28.20, 29.10, 76.60, 77.70)     # lat_min, lat_max, lon_min, lon_max  (Delhi-NCR, generous)
+BBOX = (27.90, 29.90, 76.30, 77.90)     # lat_min, lat_max, lon_min, lon_max  (Delhi-NCR plus the interstate routes: Panipat, Karnal, Rohtak, Meerut ...; only removes 0,0 and far-off bad GPS)
 MAX_AGE_S = 600                         # ping older than this is "not live" -> dropped
 JUMP_KMH = 100                          # implied speed above this -> row is FLAGGED (kept)
 IST = 19800                             # seconds; file dates and hours use Indian time
@@ -58,7 +58,7 @@ KNOWN = {"vehicle.id", "trip.route_id", "trip.trip_id", "trip.start_date", "trip
 REASONS = {
     "duplicate": "bus has not sent a new position since the last poll (normal, most rows)",
     "stale": f"last ping is older than {MAX_AGE_S} s (bus not live: parked / GPS off)",
-    "outside_area": "position outside the Delhi-NCR box (bad GPS)",
+    "outside_area": "position outside the allowed box (bad GPS)",
     "no_position": "row has no latitude/longitude",
     "no_time": "row has no timestamp",
     "future_time": "timestamp is in the future (clock error)",

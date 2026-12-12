@@ -41,7 +41,7 @@ GTFS_DIR = "gtfs"
 OUT_DIR = "samples/feed_compare"
 NAMES = {"A": "OTD", "B": "TStack"}
 LONG = {"A": "OTD Delhi", "B": "Delhi Transport Stack"}
-BOX = (28.20, 29.10, 76.60, 77.70)            # Delhi-NCR box used for a sanity check of positions
+BOX = (27.90, 29.90, 76.30, 77.90)            # same box as collector/otd_collector.py (Delhi-NCR plus interstate routes), sanity check of positions
 IST = 19800
 
 # ============================ tiny GTFS-Realtime reader ============================

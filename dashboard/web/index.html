@@ -3,6 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+  /* theme first, before anything is painted: saved choice (system / light / dark) -> data-theme on <html> */
+  (function () {
+    var pref = "system";
+    try { pref = localStorage.getItem("dtc-theme") || "system"; } catch (e) {}
+    var dark = pref === "dark" || (pref === "system" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    document.documentElement.setAttribute("data-pref", pref);
+  })();
+</script>
 <title>Delhi bus dashboard</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
@@ -17,6 +27,35 @@
     --amber: #b86e12;
     --red: #b3342b;
     --blue: #2b5f9e;
+    /* colours that used to be written directly in the rules (light theme) */
+    --surface: #fff;            /* inputs, buttons, lists */
+    --hover: #f1eee6;           /* row hover */
+    --line2: #efece3;
+    --gtint: #eef6f2; --gtint2: #e4efe9; --gline: #a9cbbd;     /* pale green chips and badges */
+    --gtext: #12654a; --gdtext: #0d4b37;                       /* green as text colour */
+    --atint: #fbf3e4; --aline: #e3c496; --aink: #8a5a00;       /* pale amber warnings */
+    --rline: #e0aaa5;
+    --bar: #e6e2d8; --mapbg: #e7e3d8; --focus: #9cc7b6; --disabled: #8aa89d; --dot-off: #aaa;
+    --tipbg: #1e2522; --tipfg: #fff; --tipline: transparent;
+    --busline: #fff; --casing: #fff;
+    --on-amber: #fff; --on-red: #fff;
+    --c-green: #08805a; --c-amber: #d08a1f; --c-hot: #7a3b9e; --c-hot-ink: #5a2a75;   /* chart colours */
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --paper: #12171a; --card: #1a2024; --ink: #e5eae6; --muted: #98a39c; --line: #2d3732;
+    --green: #1a7a5a; --green-dark: #146049; --amber: #e0a050; --red: #ef7b70; --blue: #6ea5e8;
+    --surface: #222a2e; --hover: #232c30; --line2: #2a3338;
+    --gtint: #1a3128; --gtint2: #1f3d31; --gline: #2f6a55;
+    --gtext: #4fc59b; --gdtext: #8fe0c3;
+    --atint: #2f2813; --aline: #6f5420; --aink: #e6b765;
+    --rline: #7a3a35;
+    --bar: #2e3833; --mapbg: #1b2125; --focus: #3f8c72; --disabled: #3a5148; --dot-off: #66716b;
+    --tipbg: #2a3338; --tipfg: #e5eae6; --tipline: #3b4742;
+    --busline: #cfd8d2; --casing: #12171a;
+    --on-amber: #1b140a; --on-red: #2a0f0c;
+    --c-green: #22a37a; --c-amber: #c98a25; --c-hot: #b98ae0; --c-hot-ink: #e4c9fa;
+    color-scheme: dark;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
@@ -34,19 +73,19 @@
   header h1 { font-size: 16px; font-weight: 650; margin: 0; letter-spacing: 0.01em; }
   header h1 span { font-weight: 400; color: var(--muted); margin-left: 8px; font-size: 13px; }
   #livepill { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 8px; }
-  #livepill i { width: 8px; height: 8px; border-radius: 50%; background: #aaa; display: inline-block; }
-  #livepill .unres { color: #8a5a00; cursor: pointer; border-bottom: 1px dotted #b8872a; }
-  .feedchip { font-weight: 600; font-size: 12px; padding: 1px 8px; border-radius: 999px; color: var(--green-dark); background: #e4efe9; border: 1px solid #a9cbbd; }
-  .feedchip.warn { color: #8a5a00; background: #fbf3e4; border-color: #e3c496; }
+  #livepill i { width: 8px; height: 8px; border-radius: 50%; background: var(--dot-off); display: inline-block; }
+  #livepill .unres { color: var(--aink); cursor: pointer; border-bottom: 1px dotted var(--aline); }
+  .feedchip { font-weight: 600; font-size: 12px; padding: 1px 8px; border-radius: 999px; color: var(--gdtext); background: var(--gtint2); border: 1px solid var(--gline); }
+  .feedchip.warn { color: var(--aink); background: var(--atint); border-color: var(--aline); }
   .cd { font-variant-numeric: tabular-nums; font-weight: 650; font-size: 12px; padding: 2px 10px; border-radius: 999px; color: #fff; white-space: nowrap;
         background: linear-gradient(to right, var(--green-dark) calc(var(--p, 0) * 100%), var(--green) 0); }
-  .cd.busy { background: var(--amber); }
+  .cd.busy { background: var(--amber); color: var(--on-amber); }
   #livepill.on i { background: var(--green); }
   #livepill.warm i { background: var(--amber); }
 
   main { flex: 1; min-height: 0; display: grid; grid-template-columns: 420px 1fr; }
   aside { border-right: 1px solid var(--line); overflow-y: auto; background: var(--paper); }
-  #map { height: 100%; min-height: 300px; background: #e7e3d8; }
+  #map { height: 100%; min-height: 300px; background: var(--mapbg); }
 
   .tabs { display: flex; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
   .tabs button {
@@ -55,16 +94,16 @@
   }
   .tabs button.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--green); }
   /* our own tooltip and stop picker (instead of the browser / macOS ones) */
-  #tip { position: fixed; z-index: 3000; max-width: 320px; display: none; pointer-events: none; background: var(--ink); color: #fff;
+  #tip { position: fixed; z-index: 3000; max-width: 320px; display: none; pointer-events: none; background: var(--tipbg); color: var(--tipfg); border: 1px solid var(--tipline);
          font-size: 12.5px; line-height: 1.4; padding: 7px 10px; border-radius: 5px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
   .ac { position: relative; flex: 1; min-width: 0; }
   .ac-list { position: absolute; left: 0; right: 0; top: 100%; margin-top: 3px; z-index: 1500; max-height: 280px; overflow-y: auto; scrollbar-width: thin;
-             background: #fff; border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 6px 18px rgba(30,37,34,.14); }
-  .ac-item { padding: 7px 10px; cursor: pointer; border-top: 1px solid #efece3; font-size: 13.5px; }
+             background: var(--surface); border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 6px 18px rgba(30,37,34,.14); }
+  .ac-item { padding: 7px 10px; cursor: pointer; border-top: 1px solid var(--line2); font-size: 13.5px; }
   .ac-item:first-child { border-top: 0; }
-  .ac-item.act, .ac-item:hover { background: #eef6f2; }
+  .ac-item.act, .ac-item:hover { background: var(--gtint); }
   .ac-id, .ac-sub { color: var(--muted); font-size: 12px; }
-  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: #fff; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: var(--surface); }
   .seg button { border: 0; background: none; padding: 7px 14px; font: inherit; color: var(--muted); cursor: pointer; }
   .seg button.on { background: var(--green); color: #fff; }
   .pane { padding: 14px 16px 24px; display: none; }
@@ -74,23 +113,23 @@
   .row { display: flex; gap: 6px; }
   input[type=text] {
     width: 100%; padding: 8px 9px; border: 1px solid var(--line); border-radius: 5px;
-    background: #fff; font: inherit; color: var(--ink);
+    background: var(--surface); font: inherit; color: var(--ink);
   }
-  input:focus { outline: 2px solid #9cc7b6; outline-offset: -1px; }
+  input:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
   button.small {
     padding: 0 10px; border: 1px solid var(--line); background: var(--card); border-radius: 5px;
     font: inherit; color: var(--ink); cursor: pointer; white-space: nowrap;
   }
-  button.small:hover { background: #efece3; }
+  button.small:hover { background: var(--hover); }
   button.small.on { background: var(--green); color: #fff; border-color: var(--green); }
   .swap { text-align: right; margin: 4px 0 0; }
-  .swap button { border: 0; background: none; color: var(--green); cursor: pointer; font: inherit; padding: 2px 0; }
+  .swap button { border: 0; background: none; color: var(--gtext); cursor: pointer; font: inherit; padding: 2px 0; }
   button.go {
     margin-top: 14px; width: 100%; padding: 10px; border: 0; border-radius: 5px;
     background: var(--green); color: #fff; font: inherit; font-weight: 600; cursor: pointer;
   }
   button.go:hover { background: var(--green-dark); }
-  button.go:disabled { background: #8aa89d; cursor: default; }
+  button.go:disabled { background: var(--disabled); cursor: default; }
   .hint { color: var(--muted); font-size: 12.5px; margin: 8px 0 0; }
 
   #results { margin-top: 18px; }
@@ -108,10 +147,10 @@
   .quiet { margin-top: 6px; font-size: 12.5px; }
   .opt-sub { color: var(--muted); font-size: 13px; }
   .tags { margin-left: auto; display: flex; gap: 5px; flex-wrap: wrap; }
-  .tag { font-size: 11.5px; padding: 1px 6px; border-radius: 3px; border: 1px solid var(--line); color: var(--muted); background: #fff; }
-  .tag.good { color: var(--green); border-color: #a9cbbd; }
-  .tag.mid { color: var(--amber); border-color: #e3c496; }
-  .tag.low { color: var(--red); border-color: #e0aaa5; }
+  .tag { font-size: 11.5px; padding: 1px 6px; border-radius: 3px; border: 1px solid var(--line); color: var(--muted); background: var(--surface); }
+  .tag.good { color: var(--gtext); border-color: var(--gline); }
+  .tag.mid { color: var(--amber); border-color: var(--aline); }
+  .tag.low { color: var(--red); border-color: var(--rline); }
 
   .legs { margin: 10px 0 0; padding: 0; list-style: none; }
   .leg { display: grid; grid-template-columns: minmax(58px, fit-content(96px)) 1fr; gap: 8px; padding: 6px 0; border-top: 1px dashed var(--line); }
@@ -124,15 +163,15 @@
     white-space: normal; overflow-wrap: anywhere;
   }
   .badge .dir { display: block; font-size: 9.5px; font-weight: 600; letter-spacing: 0.08em; opacity: .85; }
-  .veh { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--green); font-weight: 650; }
+  .veh { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--gtext); font-weight: 650; }
   .leg .route { font-weight: 600; }
   .leg .meta { color: var(--muted); font-size: 12.5px; }
   .live { margin-top: 5px; font-size: 12.5px; }
-  .live b { color: var(--green); font-weight: 650; }
+  .live b { color: var(--gtext); font-weight: 650; }
   .live .none { color: var(--muted); }
   .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
-  .chip { border: 1px solid #a9cbbd; background: #eef6f2; color: var(--green-dark); border-radius: 3px; padding: 1px 6px; font-size: 12px; }
-  .chip.stand { border-color: #e3c496; background: #fbf3e4; color: var(--amber); }
+  .chip { border: 1px solid var(--gline); background: var(--gtint); color: var(--gdtext); border-radius: 3px; padding: 1px 6px; font-size: 12px; }
+  .chip.stand { border-color: var(--aline); background: var(--atint); color: var(--amber); }
 
   .board-row { display: grid; grid-template-columns: minmax(58px, fit-content(96px)) 1fr auto; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line); align-items: center; }
   .board-row:first-child { border-top: 0; }
@@ -151,27 +190,27 @@
   /* Buses tab */
   .rt-head { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; }
   .rt-head .t { font-weight: 650; font-size: 16px; }
-  .xbtn, .backbtn { border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 4px; padding: 2px 9px; font: inherit; font-size: 12.5px; cursor: pointer; }
-  .xbtn:hover, .backbtn:hover { background: #f1eee6; }
+  .xbtn, .backbtn { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 4px; padding: 2px 9px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .xbtn:hover, .backbtn:hover { background: var(--hover); }
   .rt-head .xbtn { margin-left: auto; }
   .dirh { margin: 14px 0 2px; font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
   .dirh i { width: 18px; height: 4px; border-radius: 2px; display: inline-block; }
   .brow { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 7px 6px; border-top: 1px solid var(--line); cursor: pointer; align-items: center; }
-  .brow:hover { background: #f1eee6; }
-  .brow .v { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 650; color: var(--green); }
+  .brow:hover { background: var(--hover); }
+  .brow .v { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 650; color: var(--gtext); }
   .brow .m { color: var(--muted); font-size: 12.5px; }
   .brow .e { font-weight: 650; text-align: right; }
   .brow .e small { color: var(--muted); font-weight: 400; font-size: 12px; }
   .rchips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
-  .rchips button { border: 1px solid #a9cbbd; background: #eef6f2; color: var(--green-dark); border-radius: 3px; padding: 1px 7px; font: inherit; font-size: 12.5px; cursor: pointer; }
-  .rchips button:hover { background: #e0efe8; }
+  .rchips button { border: 1px solid var(--gline); background: var(--gtint); color: var(--gdtext); border-radius: 3px; padding: 1px 7px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .rchips button:hover { background: var(--gtint2); }
   .kv { display: grid; grid-template-columns: 92px 1fr; gap: 3px 10px; margin: 10px 0 0; font-size: 13px; }
   .kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
-  .warnbox { margin-top: 8px; padding: 6px 9px; border: 1px solid #e3c496; background: #fbf3e4; color: #8a5a00; border-radius: 4px; font-size: 12.5px; }
+  .warnbox { margin-top: 8px; padding: 6px 9px; border: 1px solid var(--aline); background: var(--atint); color: var(--aink); border-radius: 4px; font-size: 12.5px; }
   .nrow { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 5px 0; border-top: 1px dashed var(--line); font-size: 13px; }
   .nrow:first-child { border-top: 0; }
   .nrow .e { font-weight: 650; text-align: right; } .nrow .e small { color: var(--muted); font-weight: 400; }
-  details.all { margin-top: 12px; font-size: 12.5px; } details.all summary { cursor: pointer; color: var(--green-dark); }
+  details.all { margin-top: 12px; font-size: 12.5px; } details.all summary { cursor: pointer; color: var(--gdtext); }
   details.all table { width: 100%; border-collapse: collapse; margin-top: 6px; }
   details.all td { padding: 2px 4px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
   details.all td:first-child { color: var(--muted); width: 42%; }
@@ -179,28 +218,28 @@
   /* Feed check tab */
   .sec { margin: 16px 0 4px; font-weight: 650; font-size: 14px; }
   .meter { margin: 9px 0; font-size: 13px; }
-  .meter .bar { height: 7px; border-radius: 4px; background: #e6e2d8; margin-top: 4px; overflow: hidden; }
+  .meter .bar { height: 7px; border-radius: 4px; background: var(--bar); margin-top: 4px; overflow: hidden; }
   .meter .bar i { display: block; height: 100%; background: var(--green); }
-  .meter.mid .bar i { background: #b86e12; } .meter.low .bar i { background: var(--red); }
+  .meter.mid .bar i { background: var(--amber); } .meter.low .bar i { background: var(--red); }
   .meter .pc { float: right; font-weight: 650; }
   .ucard { padding: 7px 6px; border-top: 1px solid var(--line); cursor: pointer; }
-  .ucard:hover { background: #f1eee6; }
-  .ucard .v { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 650; color: #8a5a00; }
+  .ucard:hover { background: var(--hover); }
+  .ucard .v { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 650; color: var(--aink); }
   .ucard .m { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
   .ucard.old .v { color: var(--muted); }
 
   /* Analytics Monitor: floating button, tiles, charts, alert lists */
   main { position: relative; }
   #monbtn { position: absolute; top: 12px; right: 12px; z-index: 1000; display: flex; align-items: center; gap: 7px;
-    padding: 7px 12px 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--green-dark);
+    padding: 7px 12px 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--gdtext);
     font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; box-shadow: 0 1px 4px rgba(30,37,34,.22); }
-  #monbtn:hover { background: #fff; border-color: #a9cbbd; }
+  #monbtn:hover { background: var(--surface); border-color: var(--gline); }
   #monbtn.open { background: var(--green); border-color: var(--green-dark); color: #fff; }
   #monbtn svg { width: 16px; height: 16px; flex: none; }
   .mon-head { display: flex; align-items: center; gap: 8px; margin: 2px 0 10px; }
   .mon-head .t { font-weight: 650; font-size: 16px; }
-  .livetag { font-size: 11px; font-weight: 650; letter-spacing: .04em; color: var(--green-dark); background: #e4efe9; border: 1px solid #a9cbbd; border-radius: 999px; padding: 0 7px; }
-  .seg { margin-left: auto; display: flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: #fff; }
+  .livetag { font-size: 11px; font-weight: 650; letter-spacing: .04em; color: var(--gdtext); background: var(--gtint2); border: 1px solid var(--gline); border-radius: 999px; padding: 0 7px; }
+  .seg { margin-left: auto; display: flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: var(--surface); }
   .seg button { border: 0; border-right: 1px solid var(--line); background: none; font: inherit; font-size: 12.5px; padding: 3px 9px; color: var(--muted); cursor: pointer; }
   .seg button:last-child { border-right: 0; }
   .seg button.on { background: var(--green); color: #fff; }
@@ -216,30 +255,48 @@
   .chart .lg i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
   .chart svg { display: block; width: 100%; overflow: visible; }
   .chart .empty { color: var(--muted); font-size: 12.5px; padding: 26px 0; text-align: center; }
-  .ctip { position: absolute; pointer-events: none; background: var(--ink); color: #fff; border-radius: 5px; padding: 5px 8px; font-size: 12px;
+  .ctip { position: absolute; pointer-events: none; background: var(--tipbg); color: var(--tipfg); border: 1px solid var(--tipline); border-radius: 5px; padding: 5px 8px; font-size: 12px;
     line-height: 1.45; white-space: nowrap; z-index: 5; box-shadow: 0 2px 8px rgba(0,0,0,.25); font-variant-numeric: tabular-nums; }
   .ctip b { font-weight: 650; }
   .msec { margin-top: 18px; }
   .msec .mh { display: flex; align-items: center; gap: 7px; font-weight: 650; font-size: 14px; }
   .msec .mh i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-  .msec .mh .n { margin-left: auto; font-weight: 600; font-size: 12px; color: var(--muted); background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
+  .msec .mh .n { margin-left: auto; font-weight: 600; font-size: 12px; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; }
   .msec .mhint { font-size: 12px; color: var(--muted); margin: 2px 0 4px; }
-  .msec .none { font-size: 13px; color: var(--green-dark); padding: 6px 0; }
+  .msec .none { font-size: 13px; color: var(--gdtext); padding: 6px 0; }
   .mrow { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 6px; border-top: 1px solid var(--line); cursor: pointer; align-items: center; }
-  .mrow:hover { background: #f1eee6; }
+  .mrow:hover { background: var(--hover); }
   .mrow .a { font-weight: 600; font-size: 13px; }
   .mrow .b { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
   .mrow .r { font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; }
-  .mrow .go { grid-column: 2; grid-row: 2; justify-self: end; border: 1px solid var(--line); background: #fff; color: var(--green-dark); border-radius: 4px; font: inherit; font-size: 11.5px; padding: 0 7px; cursor: pointer; }
-  .mrow .go:hover { background: #e4efe9; }
-  .hotlbl { transform: translate(-50%, -50%); background: #fff; border: 1.5px solid #7a3b9e; color: #5a2a75; font-weight: 650; font-size: 11px;
+  .mrow .go { grid-column: 2; grid-row: 2; justify-self: end; border: 1px solid var(--line); background: var(--surface); color: var(--gdtext); border-radius: 4px; font: inherit; font-size: 11.5px; padding: 0 7px; cursor: pointer; }
+  .mrow .go:hover { background: var(--gtint2); }
+  .hotlbl { transform: translate(-50%, -50%); background: var(--surface); border: 1.5px solid var(--c-hot); color: var(--c-hot-ink); font-weight: 650; font-size: 11px;
     line-height: 1.35; padding: 0 5px; border-radius: 9px; white-space: nowrap; box-shadow: 0 1px 3px rgba(30,37,34,.3); pointer-events: none; }
   .monnote { font-size: 12px; color: var(--muted); margin-top: 16px; }
   .busmark {
-    background: var(--ink); color: #fff; font-size: 11px; font-weight: 650; padding: 1px 5px; border-radius: 3px;
-    border: 1px solid #fff; white-space: nowrap; width: auto !important; height: auto !important;
+    background: var(--tipbg); color: var(--tipfg); font-size: 11px; font-weight: 650; padding: 1px 5px; border-radius: 3px;
+    border: 1px solid var(--busline); white-space: nowrap; width: auto !important; height: auto !important;
   }
-  .busmark.sel { background: var(--red); border: 2px solid #fff; box-shadow: 0 0 0 2px var(--red), 0 2px 8px rgba(0,0,0,.35); font-size: 12.5px; padding: 2px 7px; }
+  .busmark.sel { background: var(--red); color: var(--on-red); border: 2px solid var(--busline); box-shadow: 0 0 0 2px var(--red), 0 2px 8px rgba(0,0,0,.35); font-size: 12.5px; padding: 2px 7px; }
+
+  /* dark theme: map tiles are darkened with a filter; Leaflet's own white widgets follow the theme */
+  :root[data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.86) saturate(.75); }
+  :root[data-theme="dark"] .leaflet-bar a, :root[data-theme="dark"] .leaflet-bar a:hover { background: var(--card); color: var(--ink); border-color: var(--line); }
+  :root[data-theme="dark"] .leaflet-bar a:hover { background: var(--hover); }
+  :root[data-theme="dark"] .leaflet-control-attribution { background: rgba(26,32,36,.82); color: var(--muted); }
+  :root[data-theme="dark"] .leaflet-control-attribution a { color: var(--gdtext); }
+  :root[data-theme="dark"] .leaflet-popup-content-wrapper, :root[data-theme="dark"] .leaflet-popup-tip { background: var(--card); color: var(--ink); }
+  :root[data-theme="dark"] .leaflet-container { background: var(--mapbg); }
+
+  /* theme switch in the header: system / light / dark */
+  #livepill { margin-left: auto; }
+  .themesw { display: flex; align-self: center; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); flex: none; }
+  .themesw button { border: 0; border-right: 1px solid var(--line); background: none; color: var(--muted); width: 30px; height: 26px; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .themesw button:last-child { border-right: 0; }
+  .themesw button:hover { background: var(--hover); color: var(--ink); }
+  .themesw button.on { background: var(--green); color: #fff; }
+  .themesw svg { width: 15px; height: 15px; }
 
   @media (max-width: 820px) {
     main { grid-template-columns: 1fr; grid-template-rows: 44vh auto; }
@@ -253,6 +310,11 @@
 <header>
   <h1>Delhi bus dashboard <span>AI arrival times learned from real bus data</span></h1>
   <div id="livepill"><i></i><span class="feedchip" id="feedchip" hidden></span><span id="pilltext">checking live feed</span><span class="unres" id="unres" hidden></span><span id="traffic" hidden></span><span id="aitext"></span><span class="cd" id="cd" hidden></span></div>
+  <div class="themesw" id="themesw" role="group" aria-label="Colour theme">
+    <button type="button" data-pref="system" data-tip="Follow the system (Mac) theme" aria-label="System theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="2.5" width="12.4" height="8.2" rx="1.2"/><path d="M5.5 13.5h5M8 10.7v2.8"/></svg></button>
+    <button type="button" data-pref="light" data-tip="Light theme" aria-label="Light theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/></svg></button>
+    <button type="button" data-pref="dark" data-tip="Dark theme" aria-label="Dark theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z"/></svg></button>
+  </div>
 </header>
 
 <main>
@@ -326,6 +388,7 @@
 <script>
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
+const cv = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();      // a colour of the current theme
 
 // small DOM helper: text is always inserted as text, never as HTML
 function h(tag, attrs = {}, ...kids) {
@@ -358,7 +421,7 @@ document.addEventListener("mouseover", (e) => {
 });
 document.addEventListener("scroll", () => { tipEl.style.display = "none"; }, true);
 
-const BUS_COLORS = ["#12654a", "#a4531a", "#2b5f9e", "#7a3b8c"];
+const BUS_COLORS = ["#12654a", "#a4531a", "#2b5f9e", "#7a3b8c"];       // changed in place for the dark theme (see applyTheme)
 let LIVE_ON = false;
 let FOOT = "", NOTES = [];
 function setFoot() { $("#foot").textContent = [FOOT, ...NOTES].filter(Boolean).join("  ·  "); }
@@ -655,7 +718,7 @@ function drawOption(opt) {
     const pts = leg.path || [];
     pts.forEach((p) => bounds.push(p));
     if (leg.type === "walk") {
-      L.polyline(pts, { color: "#68716b", weight: 3, dashArray: "2 7", opacity: 0.9 }).addTo(drawLayer);
+      L.polyline(pts, { color: cv("--muted"), weight: 3, dashArray: "2 7", opacity: 0.9 }).addTo(drawLayer);
     } else {
       const col = BUS_COLORS[bi++ % BUS_COLORS.length];
       L.polyline(pts, { color: col, weight: 5, opacity: 0.85 }).addTo(drawLayer);
@@ -1125,7 +1188,7 @@ function sv(tag, attrs = {}, ...kids) {
   for (const c of kids.flat()) if (c !== null && c !== undefined) e.append(c);
   return e;
 }
-const C_GREEN = "#08805a", C_AMBER = "#d08a1f", C_HOT = "#7a3b9e";          // chart colours, checked for colour-blind safety and contrast
+let C_GREEN = "#08805a", C_AMBER = "#d08a1f", C_HOT = "#7a3b9e";          // chart colours, checked for colour-blind safety and contrast
 let monTimer = null, monSeq = 0, monRange = 180, prevTab = "buses", monCache = null;
 
 function openRoute(r) {
@@ -1144,6 +1207,7 @@ function niceTicks(lo, hi, want) {
 
 // A small line chart in the dashboard's colours. o = {title, desc, t:[epoch s], series:[{name,color,values}], unit, digits, ref:{v,label}, zero, every}
 function lineChart(o) {
+  const K = { grid: cv("--line"), text: cv("--muted"), ring: cv("--card") };      // theme colours of the chart furniture
   const wrap = h("div", { class: "chart" }, h("div", { class: "ct" }, o.title), h("div", { class: "cdesc" }, o.desc));
   const has = o.series.some((s) => s.values.filter((v) => v !== null).length >= 2);
   if (!has || o.t.length < 2) {
@@ -1161,16 +1225,16 @@ function lineChart(o) {
   const ticks = niceTicks(lo, hi, 3);
   const g = [];
   for (const v of ticks) {
-    g.push(sv("line", { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), stroke: "#d9d5c9", "stroke-width": 1, opacity: 0.8 }));
-    g.push(sv("text", { x: m.l - 6, y: Y(v) + 3.5, "text-anchor": "end", "font-size": 10.5, fill: "#68716b" }, fmt(v)));
+    g.push(sv("line", { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), stroke: K.grid, "stroke-width": 1, opacity: 0.8 }));
+    g.push(sv("text", { x: m.l - 6, y: Y(v) + 3.5, "text-anchor": "end", "font-size": 10.5, fill: K.text }, fmt(v)));
   }
   for (let i = 0; i <= 3; i++) {
     const t = t0 + ((t1 - t0) * i) / 3;
-    g.push(sv("text", { x: X(t), y: H - 5, "text-anchor": i === 0 ? "start" : i === 3 ? "end" : "middle", "font-size": 10.5, fill: "#68716b" }, istTime(t)));
+    g.push(sv("text", { x: X(t), y: H - 5, "text-anchor": i === 0 ? "start" : i === 3 ? "end" : "middle", "font-size": 10.5, fill: K.text }, istTime(t)));
   }
   if (o.ref) {
-    g.push(sv("line", { x1: m.l, x2: W - m.r, y1: Y(o.ref.v), y2: Y(o.ref.v), stroke: "#68716b", "stroke-width": 1, "stroke-dasharray": "4 4" }));
-    g.push(sv("text", { x: m.l + 4, y: Y(o.ref.v) - 4, "text-anchor": "start", "font-size": 10.5, fill: "#68716b" }, o.ref.label));
+    g.push(sv("line", { x1: m.l, x2: W - m.r, y1: Y(o.ref.v), y2: Y(o.ref.v), stroke: K.text, "stroke-width": 1, "stroke-dasharray": "4 4" }));
+    g.push(sv("text", { x: m.l + 4, y: Y(o.ref.v) - 4, "text-anchor": "start", "font-size": 10.5, fill: K.text }, o.ref.label));
   }
   const brk = (o.every || 60) * 3;
   const last = [];
@@ -1184,11 +1248,11 @@ function lineChart(o) {
     });
     g.push(sv("path", { d, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round", "stroke-dasharray": s.dash || null }));
     const li = s.values.map((v, i) => (v === null ? -1 : i)).filter((i) => i >= 0).pop();
-    if (li !== undefined && !s.dash) last.push(sv("circle", { cx: X(o.t[li]), cy: Y(s.values[li]), r: 4, fill: s.color, stroke: "#fbfaf6", "stroke-width": 2 }));
+    if (li !== undefined && !s.dash) last.push(sv("circle", { cx: X(o.t[li]), cy: Y(s.values[li]), r: 4, fill: s.color, stroke: K.ring, "stroke-width": 2 }));
   }
   g.push(...last);
-  const cross = sv("line", { y1: m.t, y2: H - m.b, stroke: "#68716b", "stroke-width": 1, visibility: "hidden" });
-  const dots = o.series.map((s) => sv("circle", { r: 4, fill: s.color, stroke: "#fbfaf6", "stroke-width": 2, visibility: "hidden" }));
+  const cross = sv("line", { y1: m.t, y2: H - m.b, stroke: K.text, "stroke-width": 1, visibility: "hidden" });
+  const dots = o.series.map((s) => sv("circle", { r: 4, fill: s.color, stroke: K.ring, "stroke-width": 2, visibility: "hidden" }));
   const hit = sv("rect", { x: m.l, y: m.t, width: pw, height: ph + m.b, fill: "transparent" });
   const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": `${o.title}: ${o.series.map((s) => s.name).join(", ")}` }, g, cross, dots, hit);
   const tip = h("div", { class: "ctip", style: "display:none" });
@@ -1268,7 +1332,7 @@ function monitorPanel(live, hist) {
     series: [{ name: "speed", color: C_GREEN, values: s.mean_kmh }], unit: "km/h", digits: 1, zero: true }));
   const usualOk = s.usual_kmh.some((v) => v !== null);
   out.push(lineChart({ ...common, title: "Bus speed now vs usual", desc: "Median speed of the stop pairs finished in the last 20 min (includes standing at stops). The dashed line is the usual speed of that hour from our collected days.",
-    series: [{ name: "now", color: C_GREEN, values: s.sect_kmh }].concat(usualOk ? [{ name: "usual for the hour", color: "#68716b", dash: "5 4", values: s.usual_kmh }] : []),
+    series: [{ name: "now", color: C_GREEN, values: s.sect_kmh }].concat(usualOk ? [{ name: "usual for the hour", color: cv("--muted"), dash: "5 4", values: s.usual_kmh }] : []),
     unit: "km/h", digits: 1, zero: true, emptyText: "No speed yet: it needs the AI engine and about 40 finished stop pairs. Run  uv run python dashboard/build_speed_by_hour.py  once for the usual line." }));
   out.push(lineChart({ ...common, title: "Feed health: age of the last ping", desc: "How old the newest position of a bus is. A rising line means the feed is slow or buses lost signal.",
     series: [{ name: "median", color: C_GREEN, values: s.ping_p50_s }, { name: "90th percentile", color: C_AMBER, values: s.ping_p90_s }], unit: "s", zero: true }));
@@ -1292,13 +1356,13 @@ function monitorPanel(live, hist) {
     h("div", { class: "a" }, `Route ${r.route} towards ${r.headsign}`), h("div", { class: "r" }, `${r.gap_min} min`),
     h("div", { class: "b" }, `${r.rear} behind ${r.front}: ${r.gap_min} min apart (${r.gap_m.toLocaleString()} m), usual ${r.usual_min} min` + (r.time_from_history ? "" : " · rough time")),
     h("button", { class: "go", onclick: (e) => { e.stopPropagation(); openRoute(r); } }, "open route"));
-  out.push(monSection("Bunched buses", "#d08a1f", bn.n_bunched, bn.available
+  out.push(monSection("Bunched buses", C_AMBER, bn.n_bunched, bn.available
     ? `Two buses of one route and direction closer than ${Math.round(bn.bunch_below * 100)}% of the usual gap. Amber on the map. ${bn.routes_checked} routes checked.` : "",
     bn.bunched.map((r) => pairRow(r, false)), "No bunching right now.", bn.available ? null : `Not available: ${bn.reason}.`));
-  out.push(monSection("Possible long gaps", "#2b5f9e", bn.n_long_gaps, bn.available
+  out.push(monSection("Possible long gaps", cv("--blue"), bn.n_long_gaps, bn.available
     ? `Neighbouring buses more than ${bn.long_above}× the usual gap apart. Only possible: a bus missing from the feed looks the same. Blue dashed on the map.` : "",
     bn.long_gaps.map((r) => pairRow(r, true)), "No long gaps right now.", bn.available ? null : `Not available: ${bn.reason}.`));
-  out.push(monSection("Halted buses", "#b3342b", hl.n_halted,
+  out.push(monSection("Halted buses", cv("--red"), hl.n_halted,
     `Within ${hl.radius_m} m for ${hl.min_minutes} min or more, not at the start or end of the route (${hl.n_at_route_ends} waiting there are left out: terminal queues). Red rings on the map.`,
     hl.halted.map((r) => h("div", { class: "mrow", onclick: () => { map.setView([r.lat, r.lon], 16); } },
       h("div", { class: "a" }, `${r.vehicle} · route ${r.route}`), h("div", { class: "r" }, `${r.minutes} min`),
@@ -1327,13 +1391,13 @@ function drawMonitorMap(live, all) {
   for (const r of live.hotspots.hotspots) {
     if (!r.line || r.line.length < 2) continue;
     const w = 5 + Math.min(4, Math.max(0, (r.ratio - 1.5) * 4));
-    L.polyline(r.line, { color: "#fff", weight: w + 4, opacity: 0.9, interactive: false }).addTo(drawLayer);
+    L.polyline(r.line, { color: cv("--casing"), weight: w + 4, opacity: 0.9, interactive: false }).addTo(drawLayer);
     L.polyline(r.line, { color: C_HOT, weight: w, opacity: 0.9, interactive: false }).addTo(drawLayer);
     if (r.lat !== null) L.marker([r.lat, r.lon], { icon: L.divIcon({ className: "hotlbl", html: `x${r.ratio}`, iconSize: null }), interactive: false }).addTo(drawLayer);
   }
-  for (const r of live.bunching.bunched) pair(r, "#d08a1f", false);
-  for (const r of live.bunching.long_gaps) pair(r, "#2b5f9e", true);
-  for (const r of live.halted.halted) ring([r.lat, r.lon], "#b3342b");
+  for (const r of live.bunching.bunched) pair(r, C_AMBER, false);
+  for (const r of live.bunching.long_gaps) pair(r, cv("--blue"), true);
+  for (const r of live.halted.halted) ring([r.lat, r.lon], cv("--red"));
 }
 
 async function refreshMonitor() {
@@ -1470,6 +1534,33 @@ async function refreshLive() {
 }
 refreshLive();
 setInterval(refreshLive, 10000);
+// ---------------------------------------------------------------- theme: system / light / dark
+const LIGHT_DIR = DIR_COLORS.slice(), LIGHT_BUS = BUS_COLORS.slice(), LIGHT_PIN = { ...PIN_COLOR };
+const DARK_DIR = ["#3fbf93", "#6ea5e8", "#c58ae0", "#e8955a"], DARK_BUS = ["#3fbf93", "#e8955a", "#6ea5e8", "#c58ae0"], DARK_PIN = { from: "#3fbf93", to: "#ef7b70" };
+const sysDark = window.matchMedia ? matchMedia("(prefers-color-scheme: dark)") : null;
+let themePref = document.documentElement.getAttribute("data-pref") || "system";
+function applyTheme(pref, save) {
+  themePref = pref;
+  if (save) { try { localStorage.setItem("dtc-theme", pref); } catch (e) { /* private mode: the choice just is not remembered */ } }
+  const dark = pref === "dark" || (pref === "system" && !!sysDark && sysDark.matches);
+  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  document.documentElement.setAttribute("data-pref", pref);
+  document.querySelectorAll("#themesw button").forEach((b) => b.classList.toggle("on", b.dataset.pref === pref));
+  C_GREEN = cv("--c-green"); C_AMBER = cv("--c-amber"); C_HOT = cv("--c-hot");
+  DIR_COLORS.splice(0, DIR_COLORS.length, ...(dark ? DARK_DIR : LIGHT_DIR));
+  BUS_COLORS.splice(0, BUS_COLORS.length, ...(dark ? DARK_BUS : LIGHT_BUS));
+  Object.assign(PIN_COLOR, dark ? DARK_PIN : LIGHT_PIN);
+}
+function redrawForTheme() {                       // colours used in JavaScript (charts, map lines) need a new draw
+  if ($("#pane-monitor").classList.contains("active") && monCache) {
+    drawMonitorMap(monCache.live, monCache.all);
+    $("#mview").replaceChildren(...monitorPanel(monCache.live, monCache.hist));
+  } else if ($("#pane-buses").classList.contains("active")) refreshBuses();
+}
+document.querySelectorAll("#themesw button").forEach((b) => { b.onclick = () => { applyTheme(b.dataset.pref, true); redrawForTheme(); }; });
+if (sysDark) sysDark.addEventListener("change", () => { if (themePref === "system") { applyTheme("system", false); redrawForTheme(); } });
+applyTheme(themePref, false);
+
 showTab("buses");
 
 (async () => {

@@ -78,18 +78,26 @@ check(m.measure(now)["standing"] >= 1, "measure: a bus that did not move for 2 m
 # ---- bunching and long gaps, with fake positions on a long enough route direction
 pat = next(p for ps in d.static.patterns.values() for p in ps if p.total > 5200)
 rid = pat.route_id
-vehicles = list(f.buses.values())[:3]
-A, B, C = vehicles
+vehicles = list(f.buses.values())[:5]
+A, B, C, D, E = vehicles
 for b in f.buses.values():
     b.ts = now - 1000                                            # all other buses: not heard from, so they cannot disturb the scenario
-for b in vehicles:
+for b in (A, B, C):
     b.route_id, b.ts = rid, now - 10
+for b in (D, E):
+    b.route_id = rid                                             # D and E join later (platoon tests)
 fake = {}
 p0 = 1500.0
 
 
 def place(b, prog):
     fake[b.key] = ex.Assign(pat, prog, 5.0, "trip", 0.0)
+
+
+def snap_(t=now):
+    """A new feed snapshot arrives: the bunching check counts it as one more update."""
+    f.snap += 1
+    return m.bunching(t)
 
 
 place(A, p0); place(B, p0 + 100); place(C, p0 + 3100)
@@ -99,28 +107,59 @@ dt_ab = m._time_gap_s(pat, p0, p0 + 100)[0]
 dt_bc = m._time_gap_s(pat, p0 + 100, p0 + 3100)[0]
 usual = max(dt_ab * 4 + 5, dt_bc / 2.5)                       # AB < 25% of usual, BC > 2x usual
 m.headways = SimpleNamespace(loaded=True, gap_s=lambda r, hh, w: usual if r == rid else None)
-bn = m.bunching(now)
+bn = snap_()
 check(bn["available"] and bn["routes_checked"] >= 1, "bunching: the route is checked")
-check(len(bn["bunched"]) == 1 and {bn["bunched"][0]["rear"], bn["bunched"][0]["front"]} == {A.key, B.key}, "bunching: the injected bunched pair is found")
+check(bn["bunched"] == [] and bn["n_pending"] == 1 and bn["hold_updates"] == 2, "bunching: close in only ONE feed update = not yet counted (pending)")
+bn = snap_()
+check(len(bn["bunched"]) == 1 and {bn["bunched"][0]["rear"], bn["bunched"][0]["front"]} == {A.key, B.key}, "bunching: close in 2 updates in a row = found")
+check(bn["bunched"][0]["size"] == 2 and bn["bunched"][0]["held_updates"] == 2 and bn["n_bunched_buses"] == 2, "bunching: a pair on its own is a group of 2")
 check(len(bn["long_gaps"]) == 1 and {bn["long_gaps"][0]["rear"], bn["long_gaps"][0]["front"]} == {B.key, C.key}, "bunching: the injected long gap is found")
 r0 = bn["bunched"][0]
 check(r0["ratio"] < 0.25 and r0["gap_m"] == 100 and r0["route"] == d.static.label(rid) and len(r0["rear_pos"]) == 2, "bunching: row has ratio, metres, route name, positions")
-# rules that must keep a bus out
-place(B, p0 + 1000)                                            # no longer close to A
-check(not m.bunching(now)["bunched"], "bunching: buses far enough apart are not bunched")
+check(0 <= r0["severity"] <= 1 and r0["since"] <= now and [x["vehicle"] for x in r0["buses"]] == [A.key, B.key], "bunching: severity, start time and the buses of the group")
+check(len(r0["path"]) >= 2 and all(len(q) == 2 for q in r0["path"]) and len(bn["long_gaps"][0]["path"]) >= 2, "bunching: the road line between the buses is sent")
+check(m.bunching(now) is not None and m.bunching(now)["bunched"][0]["held_updates"] == 2, "bunching: asking again in the same update does not count it twice")
+
+# a pair that separates and comes back must start counting again
+place(B, p0 + 1000)
+check(not snap_()["bunched"], "bunching: buses far enough apart are not bunched")
 place(B, p0 + 100)
+check(not snap_()["bunched"], "bunching: close again after being apart = counting starts again from 1")
+check(len(snap_()["bunched"]) == 1, "bunching: ... and counts after the second update")
+
+# platoons: three buses in a row are ONE group of 3; two separate pairs are two groups
+place(C, p0 + 200)
+bn = snap_(); bn = snap_()
+check(len(bn["bunched"]) == 1 and bn["bunched"][0]["size"] == 3 and bn["n_bunched_buses"] == 3, "platoon: 3 close buses in a row are one group of 3")
+check([x["vehicle"] for x in bn["bunched"][0]["buses"]] == [A.key, B.key, C.key] and bn["bunched"][0]["gap_m"] == 200, "platoon: buses listed from the rear to the front, length 200 m")
+place(C, p0 + 1500)
+for b in (D, E):
+    b.ts = now - 10
+place(D, p0 + 3000); place(E, p0 + 3100)
+bn = snap_(); bn = snap_()
+check(sorted(g["size"] for g in bn["bunched"]) == [2, 2] and bn["n_bunched"] == 2, "platoon: a bus that is not close between them splits the groups: two groups of 2")
+place(D, p0 + 3000); place(E, p0 + 3040); place(C, p0 + 3020)
+bn = snap_(); bn = snap_()
+check(any(g["size"] == 3 and {x["vehicle"] for x in g["buses"]} == {C.key, D.key, E.key} for g in bn["bunched"]), "platoon: a group grows when another bus catches up")
+for b in (D, E):
+    b.ts = now - 1000
+place(A, p0); place(B, p0 + 100); place(C, p0 + 3100)
+snap_(); bn = snap_()
+check(len(bn["bunched"]) == 1 and bn["bunched"][0]["size"] == 2, "platoon: back to one pair")
+
+# rules that must keep a bus out
 fake[B.key] = ex.Assign(pat, p0 + 100, 5.0, "guess", 0.0)
-check(not m.bunching(now)["bunched"], "bunching: a bus whose direction is only a guess is ignored")
+snap_(); check(not snap_()["bunched"], "bunching: a bus whose direction is only a guess is ignored")
 fake[B.key] = ex.Assign(pat, p0 + 100, 500.0, "trip", 0.0)
-check(not m.bunching(now)["bunched"], "bunching: an off-route bus is ignored")
+snap_(); check(not snap_()["bunched"], "bunching: an off-route bus is ignored")
 place(B, p0 + 100); B.ts = now - 400
-check(not m.bunching(now)["bunched"], "bunching: a bus not heard from for minutes is ignored")
+snap_(); check(not snap_()["bunched"], "bunching: a bus not heard from for minutes is ignored")
 B.ts = now - 10
 place(A, 50.0); place(B, 120.0)
-check(not m.bunching(now)["bunched"], "bunching: buses in the terminal area are ignored")
+snap_(); check(not snap_()["bunched"], "bunching: buses in the terminal area are ignored")
 place(A, p0); place(B, p0 + 100)
 m.headways = SimpleNamespace(loaded=True, gap_s=lambda r, hh, w: None)
-check(m.bunching(now)["routes_checked"] == 0, "bunching: a route without a usual gap is not judged")
+check(snap_()["routes_checked"] == 0, "bunching: a route without a usual gap is not judged")
 m.headways = Headways(str(tmp / "none.csv.gz"))
 check(m.bunching(now)["available"] is False and "build_headways" in m.bunching(now)["reason"], "bunching: no gap table -> says how to make it")
 

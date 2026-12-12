@@ -37,6 +37,7 @@ COLUMNS = ["t", "buses", "moving", "standing", "stale", "unresolved", "resolved_
 KEEP_ROWS = 24 * 60
 
 FRESH_S = 120            # a bus not heard from for longer is not used for bunching / halted
+BUNCH_HOLD = 2           # a pair must be close in this many feed snapshots in a row before it counts as bunched
 BUNCH_FRAC = 0.25        # bunched: time gap under this share of the usual gap (same as monitor_analytics.py)
 GAP_FACTOR = 2.0         # long gap: time gap above this multiple of the usual gap
 MAX_USUAL_GAP_S = 2400   # routes with a usual gap above 40 min are not checked for long gaps (too few buses to judge)
@@ -98,6 +99,8 @@ class Monitor:
         self._sections = {}                # (route_id, from stop index) -> what we know about that stop pair
         self._lines = {}                   # (route_id, stop a, stop b) -> road line of the stretch
         self._header_ok = set()
+        self._held = {}                    # (rear bus, front bus) -> (snapshots in a row it was bunched, time it started)
+        self._scan_cache, self._hold_snap = None, None
         self.anchor = {}                   # vehicle -> (lat, lon, ping time since it has been within HALT_RADIUS_M)
         self._snap = -1
         self._last_sample = 0.0
@@ -201,6 +204,11 @@ class Monitor:
         if f.snap != self._snap and f.buses:
             self._snap = f.snap
             self._track()
+            if self.headways.loaded:
+                try:
+                    self._track_bunching(now)
+                except Exception:
+                    pass                                           # the bunching check must never stop the recorder
         if f.buses and now - self._last_sample >= self.every_s:
             self._last_sample = now
             return self.sample(now)
@@ -438,17 +446,22 @@ class Monitor:
             return float(np.interp(p_front, pat.cum, C) - np.interp(p_rear, pat.cum, C)), True
         return (p_front - p_rear) / FALLBACK_SPEED_MS, False
 
-    def bunching(self, now=None):
-        """Bunched pairs and possible long gaps between neighbouring buses of the same route and direction.
+    def _road_between(self, pat, p0, p1):
+        """The road line from p0 to p1 metres along the pattern line, [[lat, lon], ...] (at most about 40 points)."""
+        la0, lo0, _ = pat.point_at(p0)
+        la1, lo1, _ = pat.point_at(p1)
+        pts = [(la0, lo0)] + [(float(la), float(lo)) for la, lo, c in zip(pat.llat, pat.llon, pat.lcum) if p0 < c < p1] + [(la1, lo1)]
+        step = max(1, len(pts) // 40)
+        pts = pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])
+        return [[round(x, 6), round(y, 6)] for x, y in pts]
+
+    def _scan(self, now):
+        """Every pair of neighbouring buses of the same route and direction (one feed snapshot).
         Only buses that are fresh (heard from in the last 2 min), sure about their direction, on their route line and not in the
-        terminal areas are used. The usual gap needs data/headways.csv.gz."""
+        terminal areas are used. Returns {"routes": [{rid, pat, usual, items, pairs}], "checked": n}."""
         d, f = self.dash, self.dash.fleet
         ex = self.dash_ex()
-        now = time.time() if now is None else now
         hour, weekend = self._when(now)
-        if not self.headways.loaded:
-            return {"available": False, "reason": "no bus-gap table yet: run  uv run python dashboard/build_headways.py",
-                    "bunched": [], "long_gaps": [], "routes_checked": 0}
         groups = {}
         for b in list(f.buses.values()):
             if not b.route_id or f.age(b) > FRESH_S:
@@ -457,7 +470,7 @@ class Monitor:
             if not a or a.conf == "guess" or a.perp > ex.OFF_ROUTE_M or a.prog < END_ZONE_M or a.prog > a.pat.total - END_ZONE_M:
                 continue
             groups.setdefault((a.pat.route_id, a.pat.direction), []).append((a.prog, b, a.pat))
-        bunched, longs, checked = [], [], 0
+        routes, checked = [], 0
         for (rid, _dir), items in groups.items():
             if len(items) < 2:
                 continue
@@ -466,22 +479,81 @@ class Monitor:
                 continue
             checked += 1
             items.sort(key=lambda x: x[0])
-            for (p0, b0, pat), (p1, b1, _) in zip(items, items[1:]):
+            pairs = []
+            for i, ((p0, b0, pat), (p1, b1, _)) in enumerate(zip(items, items[1:])):
                 dt, from_data = self._time_gap_s(pat, p0, p1)
-                row = {"route": d.static.label(rid), "route_id": rid, "pattern": f"{pat.route_id}|{pat.direction}",
-                       "headsign": pat.headsign, "rear": b0.key, "front": b1.key,
-                       "gap_min": round(dt / 60, 1), "usual_min": round(usual / 60, 1), "gap_m": int(p1 - p0),
-                       "ratio": round(dt / usual, 2), "time_from_history": from_data,
-                       "rear_pos": [round(b0.lat, 5), round(b0.lon, 5)], "front_pos": [round(b1.lat, 5), round(b1.lon, 5)]}
-                if dt < BUNCH_FRAC * usual:
-                    bunched.append(row)
-                elif dt > GAP_FACTOR * usual and usual <= MAX_USUAL_GAP_S:
-                    longs.append(row)
+                pairs.append({"i": i, "dt": dt, "from_data": from_data, "key": (b0.key, b1.key),
+                              "bunched": dt < BUNCH_FRAC * usual, "long": dt > GAP_FACTOR * usual and usual <= MAX_USUAL_GAP_S})
+            routes.append({"rid": rid, "pat": items[0][2], "usual": usual, "items": items, "pairs": pairs})
+        return {"routes": routes, "checked": checked, "hour": hour, "weekend": weekend}
+
+    def _track_bunching(self, now):
+        """Once per feed snapshot: scan the pairs and count in how many snapshots in a row each bunched pair has been close."""
+        f = self.dash.fleet
+        scan = self._scan(now)
+        held = {}
+        for r in scan["routes"]:
+            for pr in r["pairs"]:
+                if pr["bunched"]:
+                    old = self._held.get(pr["key"])
+                    held[pr["key"]] = (old[0] + 1 if old else 1, old[1] if old else now)
+        self._held, self._scan_cache, self._hold_snap = held, scan, f.snap
+
+    def bunching(self, now=None):
+        """Bunched groups ("platoons": 2 or more buses of one route and direction, close behind each other) and possible long gaps.
+        A pair counts as bunched only after it was close in BUNCH_HOLD feed snapshots in a row (one snapshot can be GPS noise).
+        A neighbouring pair that is bunched next to another bunched pair joins the group, so 3 buses in a row are one group of 3,
+        and a pair on its own is a group of 2. The usual gap needs data/headways.csv.gz."""
+        d, f = self.dash, self.dash.fleet
+        now = time.time() if now is None else now
+        if not self.headways.loaded:
+            return {"available": False, "reason": "no bus-gap table yet: run  uv run python dashboard/build_headways.py",
+                    "bunched": [], "long_gaps": [], "routes_checked": 0}
+        if self._scan_cache is None or self._hold_snap != f.snap:
+            self._track_bunching(now)
+        scan = self._scan_cache
+        bunched, longs, n_pending = [], [], 0
+        for r in scan["routes"]:
+            rid, pat, usual, items, pairs = r["rid"], r["pat"], r["usual"], r["items"], r["pairs"]
+            label = d.static.label(rid)
+            n_pending += sum(1 for pr in pairs if pr["bunched"] and self._held.get(pr["key"], (0,))[0] < BUNCH_HOLD)
+            run = []
+            for pr in pairs + [None]:
+                if pr is not None and pr["bunched"] and self._held.get(pr["key"], (0,))[0] >= BUNCH_HOLD:
+                    run.append(pr)
+                    continue
+                if run:                                                            # a group ends here
+                    first, last = run[0]["i"], run[-1]["i"] + 1
+                    bus = items[first:last + 1]
+                    span_s = sum(x["dt"] for x in run)
+                    ratio = span_s / (len(run) * usual)
+                    bunched.append({
+                        "id": f"{rid}|{pat.direction}|{bus[0][1].key}", "route": label, "route_id": rid, "pattern": f"{pat.route_id}|{pat.direction}",
+                        "headsign": pat.headsign, "size": len(bus),
+                        "buses": [{"vehicle": b.key, "lat": round(b.lat, 5), "lon": round(b.lon, 5)} for _p, b, _pt in bus],
+                        "rear": bus[0][1].key, "front": bus[-1][1].key, "gap_min": round(span_s / 60, 1), "usual_min": round(usual / 60, 1),
+                        "gap_m": int(bus[-1][0] - bus[0][0]), "ratio": round(ratio, 2), "time_from_history": all(x["from_data"] for x in run),
+                        "severity": round(min(1.0, max(0.0, 1.0 - ratio / BUNCH_FRAC)), 2),
+                        "rear_pos": [round(bus[0][1].lat, 5), round(bus[0][1].lon, 5)], "front_pos": [round(bus[-1][1].lat, 5), round(bus[-1][1].lon, 5)],
+                        "held_updates": min(self._held[x["key"]][0] for x in run), "since": min(self._held[x["key"]][1] for x in run),
+                        "path": self._road_between(pat, bus[0][0], bus[-1][0])})
+                    run = []
+                if pr is not None and pr["long"]:
+                    (p0, b0, _), (p1, b1, _) = items[pr["i"]], items[pr["i"] + 1]
+                    longs.append({"route": label, "route_id": rid, "pattern": f"{pat.route_id}|{pat.direction}", "headsign": pat.headsign,
+                                  "rear": b0.key, "front": b1.key, "gap_min": round(pr["dt"] / 60, 1), "usual_min": round(usual / 60, 1),
+                                  "gap_m": int(p1 - p0), "ratio": round(pr["dt"] / usual, 2), "time_from_history": pr["from_data"],
+                                  "rear_pos": [round(b0.lat, 5), round(b0.lon, 5)], "front_pos": [round(b1.lat, 5), round(b1.lon, 5)], "_p": (pat, p0, p1)})
         bunched.sort(key=lambda r: r["ratio"])
         longs.sort(key=lambda r: -r["ratio"])
+        longs = longs[:25]
+        for r in longs:                                                            # the road line only for the ones we send
+            pat, p0, p1 = r.pop("_p")
+            r["path"] = self._road_between(pat, p0, p1)
         return {"available": True, "reason": None, "bunched": bunched[:25], "n_bunched": len(bunched),
-                "long_gaps": longs[:25], "n_long_gaps": len(longs), "routes_checked": checked,
-                "bunch_below": BUNCH_FRAC, "long_above": GAP_FACTOR, "hour_ist": hour, "weekend": weekend}
+                "n_bunched_buses": sum(g["size"] for g in bunched), "n_pending": n_pending, "hold_updates": BUNCH_HOLD,
+                "long_gaps": longs, "n_long_gaps": sum(1 for r in scan["routes"] for pr in r["pairs"] if pr["long"]), "routes_checked": scan["checked"],
+                "bunch_below": BUNCH_FRAC, "long_above": GAP_FACTOR, "hour_ist": scan["hour"], "weekend": scan["weekend"]}
 
     def halted(self, now=None):
         """Buses that have stayed within 30 m for 5 minutes or more, away from the start and end of their route."""

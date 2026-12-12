@@ -39,7 +39,7 @@
     --tipbg: #1e2522; --tipfg: #fff; --tipline: transparent;
     --busline: #fff; --casing: #fff;
     --on-amber: #fff; --on-red: #fff;
-    --c-green: #08805a; --c-amber: #d08a1f; --c-hot: #7a3b9e; --c-hot-ink: #5a2a75;   /* chart colours */
+    --c-green: #08805a; --c-amber: #d08a1f; --c-hot: #7a3b9e; --c-hot-ink: #5a2a75; --c-bunch: #d81b73; --c-bunch-ink: #a3124f;   /* chart colours */
     color-scheme: light;
   }
   :root[data-theme="dark"] {
@@ -54,7 +54,7 @@
     --tipbg: #2a3338; --tipfg: #e5eae6; --tipline: #3b4742;
     --busline: #cfd8d2; --casing: #12171a;
     --on-amber: #1b140a; --on-red: #2a0f0c;
-    --c-green: #22a37a; --c-amber: #c98a25; --c-hot: #b98ae0; --c-hot-ink: #e4c9fa;
+    --c-green: #22a37a; --c-amber: #c98a25; --c-hot: #b98ae0; --c-hot-ink: #e4c9fa; --c-bunch: #f0609f; --c-bunch-ink: #ffc2dc;
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
@@ -273,6 +273,15 @@
   .mrow .go:hover { background: var(--gtint2); }
   .hotlbl { transform: translate(-50%, -50%); background: var(--surface); border: 1.5px solid var(--c-hot); color: var(--c-hot-ink); font-weight: 650; font-size: 11px;
     line-height: 1.35; padding: 0 5px; border-radius: 9px; white-space: nowrap; box-shadow: 0 1px 3px rgba(30,37,34,.3); pointer-events: none; }
+  .bunchlbl { transform: translate(-50%, -130%); background: var(--surface); border: 2px solid var(--c-bunch); color: var(--c-bunch-ink); font-weight: 650; font-size: 11.5px;
+    line-height: 1.35; padding: 0 6px; border-radius: 9px; white-space: nowrap; box-shadow: 0 1px 3px rgba(30,37,34,.3); cursor: pointer; }
+  .bunchlbl.dim, .busmark.dim { opacity: .35; }
+  .bunchlbl.sel { background: var(--c-bunch); color: #fff; }
+  .busmark.bunch { background: var(--c-bunch); color: #fff; border: 2px solid var(--casing); box-shadow: 0 0 0 1.5px var(--c-bunch); }
+  .mrow.sel { background: var(--hover); box-shadow: inset 3px 0 0 var(--c-bunch); }
+  .mrow .pk { color: var(--c-bunch-ink); font-weight: 650; }
+  .moreb { margin: 6px 0 2px; border: 1px solid var(--line); background: var(--surface); color: var(--gdtext); border-radius: 4px; font: inherit; font-size: 12px; padding: 2px 10px; cursor: pointer; }
+  .moreb:hover { background: var(--gtint2); }
   .monnote { font-size: 12px; color: var(--muted); margin-top: 16px; }
   .busmark {
     background: var(--tipbg); color: var(--tipfg); font-size: 11px; font-weight: 650; padding: 1px 5px; border-radius: 3px;
@@ -444,7 +453,7 @@ const busMgr = {
       seen.add(it.key);
       const e = this.m.get(it.key);
       if (!e) {
-        const marker = L.marker([it.lat, it.lon], { icon: L.divIcon({ className: "busmark" + (it.sel ? " sel" : ""), html: it.label, iconSize: null }), zIndexOffset: it.sel ? 1000 : 0 })
+        const marker = L.marker([it.lat, it.lon], { icon: L.divIcon({ className: "busmark" + (it.sel ? " sel" : "") + (it.cls ? " " + it.cls : ""), html: it.label, iconSize: null }), zIndexOffset: it.sel ? 1000 : 0 })
           .bindTooltip(it.tip).addTo(busLayer);
         const rec = { marker, raf: 0, item: it };
         marker.on("click", () => { if (rec.item.click) rec.item.click(); });
@@ -452,7 +461,7 @@ const busMgr = {
       } else {
         e.item = it;
         const el = e.marker.getElement();
-        if (el) el.classList.toggle("sel", !!it.sel);
+        if (el) { el.classList.toggle("sel", !!it.sel); el.classList.toggle("bunch", /bunch/.test(it.cls || "")); el.classList.toggle("dim", /dim/.test(it.cls || "")); }
         e.marker.setZIndexOffset(it.sel ? 1000 : 0);
         e.marker.setTooltipContent(it.tip);
         this.move(e, it.lat, it.lon);
@@ -1188,7 +1197,7 @@ function sv(tag, attrs = {}, ...kids) {
   for (const c of kids.flat()) if (c !== null && c !== undefined) e.append(c);
   return e;
 }
-let C_GREEN = "#08805a", C_AMBER = "#d08a1f", C_HOT = "#7a3b9e";          // chart colours, checked for colour-blind safety and contrast
+let C_GREEN = "#08805a", C_AMBER = "#d08a1f", C_HOT = "#7a3b9e", C_BUNCH = "#d81b73";          // chart colours, checked for colour-blind safety and contrast
 let monTimer = null, monSeq = 0, monRange = 180, prevTab = "buses", monCache = null;
 
 function openRoute(r) {
@@ -1304,6 +1313,14 @@ function speedNote(sp) {
   return `${how} (usual ${sp.usual_kmh} km/h at ${String(sp.hour).padStart(2, "0")}h)`;
 }
 function focusHot(r) { if (r.line && r.line.length) map.fitBounds(r.line, { padding: [90, 90], maxZoom: 17 }); }
+let bunchSel = null, bunchAll = false;            // the group picked in the list, and "show all" instead of the worst 10
+const BUNCH_TOP = 10, BUNCH_ZOOM = 14;           // zoomed out below BUNCH_ZOOM: one badge per group
+function bunchVisible(live) { return bunchAll ? live.bunching.bunched : live.bunching.bunched.slice(0, BUNCH_TOP); }
+function pickBunch(r) {
+  bunchSel = bunchSel === r.id ? null : r.id;
+  if (monCache) { drawMonitorMap(monCache.live, monCache.all); $("#mview").replaceChildren(...monitorPanel(monCache.live, monCache.hist)); }
+  if (bunchSel) map.fitBounds(r.path.length > 1 ? r.path : [r.rear_pos, r.front_pos], { padding: [80, 80], maxZoom: 17 });
+}
 function focusPair(r) { map.fitBounds([r.rear_pos, r.front_pos], { padding: [70, 70], maxZoom: 16 }); }
 
 function monitorPanel(live, hist) {
@@ -1334,6 +1351,8 @@ function monitorPanel(live, hist) {
   out.push(lineChart({ ...common, title: "Bus speed now vs usual", desc: "Median speed of the stop pairs finished in the last 20 min (includes standing at stops). The dashed line is the usual speed of that hour from our collected days.",
     series: [{ name: "now", color: C_GREEN, values: s.sect_kmh }].concat(usualOk ? [{ name: "usual for the hour", color: cv("--muted"), dash: "5 4", values: s.usual_kmh }] : []),
     unit: "km/h", digits: 1, zero: true, emptyText: "No speed yet: it needs the AI engine and about 40 finished stop pairs. Run  uv run python dashboard/build_speed_by_hour.py  once for the usual line." }));
+  out.push(lineChart({ ...common, title: "Bunched groups over time", desc: "How many groups of 2 or more buses were bunched at each measurement (a pair on its own is one group).",
+    series: [{ name: "bunched groups", color: C_BUNCH, values: s.bunched }], zero: true, legendAlways: false }));
   out.push(lineChart({ ...common, title: "Feed health: age of the last ping", desc: "How old the newest position of a bus is. A rising line means the feed is slow or buses lost signal.",
     series: [{ name: "median", color: C_GREEN, values: s.ping_p50_s }, { name: "90th percentile", color: C_AMBER, values: s.ping_p90_s }], unit: "s", zero: true }));
 
@@ -1356,9 +1375,18 @@ function monitorPanel(live, hist) {
     h("div", { class: "a" }, `Route ${r.route} towards ${r.headsign}`), h("div", { class: "r" }, `${r.gap_min} min`),
     h("div", { class: "b" }, `${r.rear} behind ${r.front}: ${r.gap_min} min apart (${r.gap_m.toLocaleString()} m), usual ${r.usual_min} min` + (r.time_from_history ? "" : " · rough time")),
     h("button", { class: "go", onclick: (e) => { e.stopPropagation(); openRoute(r); } }, "open route"));
-  out.push(monSection("Bunched buses", C_AMBER, bn.n_bunched, bn.available
-    ? `Two buses of one route and direction closer than ${Math.round(bn.bunch_below * 100)}% of the usual gap. Amber on the map. ${bn.routes_checked} routes checked.` : "",
-    bn.bunched.map((r) => pairRow(r, false)), "No bunching right now.", bn.available ? null : `Not available: ${bn.reason}.`));
+  const groupRow = (r) => h("div", { class: "mrow" + (bunchSel === r.id ? " sel" : ""), onclick: () => pickBunch(r) },
+    h("div", { class: "a" }, `Route ${r.route} towards ${r.headsign}`), h("div", { class: "r pk" }, `${r.size} buses`),
+    h("div", { class: "b" }, `${r.size === 2 ? "2 buses" : r.size + " buses in a row"} within ${r.gap_min} min (${r.gap_m.toLocaleString()} m), usual gap ${r.usual_min} min · ${Math.round(r.ratio * 100)}% of usual`
+      + (r.time_from_history ? "" : " · rough time") + ` · ${r.buses.map((x) => x.vehicle).join(", ")}`),
+    h("button", { class: "go", onclick: (e) => { e.stopPropagation(); openRoute(r); } }, "open route"));
+  const shown = bunchVisible(live);
+  const moreBtn = bn.bunched.length > BUNCH_TOP
+    ? [h("button", { class: "moreb", onclick: () => { bunchAll = !bunchAll; drawMonitorMap(monCache.live, monCache.all); $("#mview").replaceChildren(...monitorPanel(monCache.live, monCache.hist)); } },
+        bunchAll ? `Show only the worst ${BUNCH_TOP}` : `Show all ${bn.bunched.length}${bn.n_bunched > bn.bunched.length ? " (of " + bn.n_bunched + ")" : ""}`)] : [];
+  out.push(monSection("Bunched buses", C_BUNCH, bn.n_bunched, bn.available
+    ? `Groups of 2 or more buses of one route and direction, closer than ${Math.round(bn.bunch_below * 100)}% of the usual gap in ${bn.hold_updates} feed updates in a row (${bn.n_bunched_buses} buses in all${bn.n_pending ? `, ${bn.n_pending} more pair${bn.n_pending === 1 ? "" : "s"} waiting for the second update` : ""}). Pink on the map; worst first. ${bn.routes_checked} routes checked. Click a row to highlight it.` : "",
+    shown.map(groupRow).concat(moreBtn), "No bunching right now.", bn.available ? null : `Not available: ${bn.reason}.`));
   out.push(monSection("Possible long gaps", cv("--blue"), bn.n_long_gaps, bn.available
     ? `Neighbouring buses more than ${bn.long_above}× the usual gap apart. Only possible: a bus missing from the feed looks the same. Blue dashed on the map.` : "",
     bn.long_gaps.map((r) => pairRow(r, true)), "No long gaps right now.", bn.available ? null : `Not available: ${bn.reason}.`));
@@ -1373,11 +1401,33 @@ function monitorPanel(live, hist) {
   // table view of the same history
   const idx = s.t.map((_, i) => i).slice(-15).reverse();
   out.push(h("details", { class: "all" }, h("summary", {}, "Table of the last measurements"),
-    h("table", {}, h("tr", {}, ["time", "buses", "moving", "standing", "traffic", "km/h", "pair km/h"].map((c) => h("td", {}, c))),
-      idx.map((i) => h("tr", {}, [istTime(s.t[i], true), s.buses[i], s.moving[i], s.standing[i], s.traffic[i] ?? "–", s.mean_kmh[i] ?? "–", s.sect_kmh[i] ?? "–"].map((c) => h("td", {}, String(c))))))));
+    h("table", {}, h("tr", {}, ["time", "buses", "moving", "standing", "traffic", "km/h", "pair km/h", "bunched"].map((c) => h("td", {}, c))),
+      idx.map((i) => h("tr", {}, [istTime(s.t[i], true), s.buses[i], s.moving[i], s.standing[i], s.traffic[i] ?? "–", s.mean_kmh[i] ?? "–", s.sect_kmh[i] ?? "–", s.bunched[i] ?? "–"].map((c) => h("td", {}, String(c))))))));
   out.push(h("div", { class: "monnote" }, `One measurement per ${Math.round(hist.every_s)} s is saved in ${live.recorder.folder} (the last 24 h are read back after a restart). The numbers are live positions, not the timetable.`
     + (live.recorder.write_error ? " Could not write the file: " + live.recorder.write_error : "")));
   return out;
+}
+
+function drawBunching(live) {
+  const zoomedIn = map.getZoom() >= BUNCH_ZOOM, items = [];
+  const groups = bunchVisible(live).slice();
+  const sel = groups.find((g) => g.id === bunchSel) || live.bunching.bunched.find((g) => g.id === bunchSel);
+  if (sel && !groups.includes(sel)) groups.push(sel);
+  for (const g of groups) {
+    const picked = g.id === bunchSel, dim = bunchSel && !picked, full = zoomedIn || picked;
+    const path = g.path && g.path.length > 1 ? g.path : [g.rear_pos, g.front_pos];
+    const mid = path[Math.floor(path.length / 2)];
+    if (full) {
+      const w = 5 + g.severity * 5, op = dim ? 0.25 : 0.6 + 0.4 * g.severity;
+      L.polyline(path, { color: cv("--casing"), weight: w + 4, opacity: dim ? 0.3 : 0.9, interactive: false }).addTo(drawLayer);
+      L.polyline(path, { color: C_BUNCH, weight: w, opacity: op, interactive: false }).addTo(drawLayer);
+      for (const b of g.buses) items.push({ key: "bn|" + b.vehicle, lat: b.lat, lon: b.lon, label: g.route, cls: "bunch" + (dim ? " dim" : ""), tip: `${b.vehicle} · route ${g.route}`, click: () => pickBunch(g) });
+    }
+    const text = full ? `${g.route} · ${g.size === 2 ? "2 buses " + g.gap_min + " min apart" : g.size + " buses within " + g.gap_min + " min"} (usual ${g.usual_min})` : `${g.route} ×${g.size}`;
+    L.marker(mid, { icon: L.divIcon({ className: "bunchlbl" + (dim ? " dim" : "") + (picked ? " sel" : ""), html: text, iconSize: null }), zIndexOffset: picked ? 900 : 400 })
+      .on("click", () => pickBunch(g)).addTo(drawLayer);
+  }
+  busMgr.sync(items);
 }
 
 function drawMonitorMap(live, all) {
@@ -1395,7 +1445,7 @@ function drawMonitorMap(live, all) {
     L.polyline(r.line, { color: C_HOT, weight: w, opacity: 0.9, interactive: false }).addTo(drawLayer);
     if (r.lat !== null) L.marker([r.lat, r.lon], { icon: L.divIcon({ className: "hotlbl", html: `x${r.ratio}`, iconSize: null }), interactive: false }).addTo(drawLayer);
   }
-  for (const r of live.bunching.bunched) pair(r, C_AMBER, false);
+  drawBunching(live);
   for (const r of live.bunching.long_gaps) pair(r, cv("--blue"), true);
   for (const r of live.halted.halted) ring([r.lat, r.lon], cv("--red"));
 }
@@ -1411,6 +1461,7 @@ async function refreshMonitor() {
   drawMonitorMap(live, all);
   $("#mview").replaceChildren(...monitorPanel(live, hist));
 }
+map.on("zoomend", () => { if (monCache && $("#pane-monitor").classList.contains("active")) drawMonitorMap(monCache.live, monCache.all); });
 let monResize = 0;
 window.addEventListener("resize", () => { clearTimeout(monResize); monResize = setTimeout(() => { if (monCache && $("#pane-monitor").classList.contains("active")) $("#mview").replaceChildren(...monitorPanel(monCache.live, monCache.hist)); }, 200); });
 
@@ -1546,7 +1597,7 @@ function applyTheme(pref, save) {
   document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
   document.documentElement.setAttribute("data-pref", pref);
   document.querySelectorAll("#themesw button").forEach((b) => b.classList.toggle("on", b.dataset.pref === pref));
-  C_GREEN = cv("--c-green"); C_AMBER = cv("--c-amber"); C_HOT = cv("--c-hot");
+  C_GREEN = cv("--c-green"); C_AMBER = cv("--c-amber"); C_HOT = cv("--c-hot"); C_BUNCH = cv("--c-bunch");
   DIR_COLORS.splice(0, DIR_COLORS.length, ...(dark ? DARK_DIR : LIGHT_DIR));
   BUS_COLORS.splice(0, BUS_COLORS.length, ...(dark ? DARK_BUS : LIGHT_BUS));
   Object.assign(PIN_COLOR, dark ? DARK_PIN : LIGHT_PIN);

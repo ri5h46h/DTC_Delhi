@@ -274,6 +274,8 @@ uv run collector/otd_collector.py inspect             # summary of the data coll
 
 Dashboard keys: `p` pause or resume, `f` fetch now, `+` / `-` poll faster / slower, `e` explanations on/off, `q` quit. A line at the top shows which feed is in use.
 
+**One collector at a time:** a lock file `data/.collector.lock` stops two collectors (this one, or the collector page of the web dashboard) from saving into the same folder. Both use the same code and continue the same daily files; at the start this collector also reads today's file to remember what is already saved, so nothing is saved twice. If it says another collector is saving, stop that one first.
+
 ### The 5 steps of every poll (shown on screen)
 
 | Step | What happens |

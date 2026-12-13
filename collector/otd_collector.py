@@ -21,8 +21,11 @@ Commands:
    python collector/otd_collector.py run --no-fallback    never switch feeds
    python collector/otd_collector.py run --demo           fake feeds, no API keys needed (shows the fallback too)
    python collector/otd_collector.py inspect              summary of the data collected so far
+
+Only ONE collector may save into a data folder at a time: a lock file (data/.collector.lock) stops the terminal collector and the collector
+page of the web dashboard from running together. Both use this Collector class and continue the same daily files.
 """
-import argparse, csv, curses, gzip, json, math, os, random, re, sys, threading, time
+import argparse, atexit, csv, curses, gzip, json, math, os, random, re, sys, threading, time
 from collections import Counter, deque
 from pathlib import Path
 import os
@@ -275,6 +278,56 @@ def check_formats(data_dir):
             raise SystemExit(f"{path} has the column layout of an older collector. Rename the whole '{data_dir}' folder (for example to '{data_dir}_old') and start again.")
 
 
+# ---- only ONE collector may write the daily files at a time (the TUI collector or the collector inside the web dashboard) ----
+LOCK_NAME = ".collector.lock"
+RECENT_WRITE_S = 45          # a clean file changed less than this ago by somebody without a lock = another collector is probably running
+
+
+def pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except Exception:
+        return True          # exists but not ours (PermissionError), or the system cannot tell: treat as running
+    return True
+
+
+def acquire_lock(data_dir, who):
+    """Take the collector lock of this data folder. Returns None when we have it, or a text that says why we must not collect now.
+    A lock left behind by a process that no longer exists is ignored. A collector of an older version has no lock: it is noticed
+    by today's clean file having been written to a moment ago."""
+    d = Path(data_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    lock = d / LOCK_NAME
+    try:
+        old = json.loads(lock.read_text())
+    except Exception:
+        old = None
+    if old and old.get("pid") != os.getpid() and pid_alive(old.get("pid")):
+        return f"another collector is already saving into '{data_dir}': {old.get('who', '?')} (process {old.get('pid')}, started {ist_clock(old.get('started', time.time()))} IST). Stop it first."
+    if not old or old.get("pid") != os.getpid():
+        today = d / "clean" / f"{ist_date(time.time())}.csv.gz"
+        try:
+            ago = time.time() - today.stat().st_mtime
+        except OSError:
+            ago = None
+        if ago is not None and ago < RECENT_WRITE_S:
+            return (f"today's file in '{data_dir}' was written to {ago:.0f} s ago, so another collector (an older version without the lock?) is probably running. "
+                    f"Stop it, wait about a minute and try again.")
+    lock.write_text(json.dumps({"pid": os.getpid(), "who": who, "started": time.time()}))
+    return None
+
+
+def release_lock(data_dir):
+    lock = Path(data_dir) / LOCK_NAME
+    try:
+        if json.loads(lock.read_text()).get("pid") == os.getpid():
+            lock.unlink()
+    except Exception:
+        pass
+
+
 class Collector:
     def __init__(self, feeds, static, data_dir, interval, save_raw=False):
         self.feeds, self.static, self.dir, self.interval, self.save_raw = feeds, static, Path(data_dir), interval, save_raw
@@ -295,6 +348,31 @@ class Collector:
 
     def log(self, msg, level="info"):
         self.events.append((time.time(), level, msg))
+
+    def seed_last_seen(self):
+        """Fill the 'already saved' memory from the end of today's file, so that after a restart (or a switch from the TUI collector to the
+        dashboard) the pings saved a moment ago are not saved a second time. Reads the whole file once (a few seconds). Returns the number of buses."""
+        path = self.dir / "clean" / f"{ist_date(time.time())}.csv.gz"
+        if not path.exists() or not header_ok(path, COLUMNS):
+            return 0
+        i_ts, i_id, i_lat, i_lon = (COLUMNS.index(c) for c in ("ts", "vehicle_id", "lat", "lon"))
+        limit = time.time() - MAX_AGE_S - 60            # older pings are 'stale' anyway
+        try:
+            with gzip.open(path, "rt", newline="") as fh:
+                rd = csv.reader(fh)
+                next(rd, None)
+                for row in rd:
+                    try:
+                        ts = float(row[i_ts])
+                    except (ValueError, IndexError):
+                        continue
+                    if ts >= limit and ts > (self.last_seen.get(row[i_id]) or (0,))[0]:
+                        self.last_seen[row[i_id]] = (ts, float(row[i_lat]), float(row[i_lon]))
+        except Exception as e:
+            self.log(f"Could not read today's file to remember what was already saved: {e}", "warn")
+        if self.last_seen:
+            self.log(f"Remembered {len(self.last_seen):,} buses already saved today (no double saving).")
+        return len(self.last_seen)
 
     # ---- step 3: validation + enrichment of one row ----
     def validate(self, r, now, source):
@@ -342,27 +420,51 @@ class Collector:
             self.log(self.feeds.note, "warn")
 
     # ---- one full poll ----
-    def cycle(self):
-        now = time.time()
+    def begin(self, now):
+        """Start of a poll: the list of stages, the health row and the report of this poll."""
         stages = []
         self.stats["polls"] += 1
         health = dict.fromkeys(HEALTH_COLUMNS, "")
         health["fetched_at"] = int(now)
         rep = {"time": now, "stages": stages, "ok": False, "kept": 0, "skipped": Counter(), "flagged": 0, "total": 0, "source": ""}
+        return stages, health, rep
+
+    def cycle(self):
+        """The collector's own poll: 1 download, then process() does the rest. The web dashboard does not use this:
+        it already downloads the feed itself and hands every download to ingest() (so the feed is asked only once)."""
+        now = time.time()
+        stages, health, rep = self.begin(now)
         try:                                                                             # 1 FETCH + 2 DECODE
             f = self.feeds.fetch()
         except Exception as e:
-            src = self.feeds.trying
-            rep["source"] = health["source"] = src
-            msg = redact(f"{type(e).__name__}: {e}")[:160]
-            stages.append(("FETCH", "FAIL", f"{LABEL[src]}: {msg}"))
-            self.stats["failed"] += 1
-            health["error"] = msg
-            self.log(f"{LABEL[src]} download failed: {msg}", "err")
-            self.feeds.mark(False)
-            self.note_switch(health)
-            self.write_health(health)
-            return self.finish(rep, False)
+            return self.fetch_failed(e, self.feeds.trying, now, stages, health, rep)
+        return self.process(f, now, stages, health, rep)
+
+    def ingest(self, f):
+        """A download made by someone else (the web dashboard): same steps as cycle() from DECODE on. f = {rows, status, bytes, latency, header_ts, raw, source}."""
+        now = time.time()
+        stages, health, rep = self.begin(now)
+        return self.process(f, now, stages, health, rep)
+
+    def ingest_error(self, e, src):
+        """A failed download made by someone else: logged in the health file like a failed poll of cycle()."""
+        now = time.time()
+        stages, health, rep = self.begin(now)
+        return self.fetch_failed(e, src, now, stages, health, rep)
+
+    def fetch_failed(self, e, src, now, stages, health, rep):
+        rep["source"] = health["source"] = src
+        msg = redact(f"{type(e).__name__}: {e}")[:160]
+        stages.append(("FETCH", "FAIL", f"{LABEL[src]}: {msg}"))
+        self.stats["failed"] += 1
+        health["error"] = msg
+        self.log(f"{LABEL[src]} download failed: {msg}", "err")
+        self.feeds.mark(False)
+        self.note_switch(health)
+        self.write_health(health)
+        return self.finish(rep, False)
+
+    def process(self, f, now, stages, health, rep):
         src = f["source"]
         rep["source"] = health["source"] = src
         self.polls_by_source[src] += 1
@@ -784,6 +886,10 @@ def main():
                 print(f"Note: no {LABEL[other]} key pasted, so there is no fallback feed.")
         data = a.data or DATA_DIR
     check_formats(data)
+    problem = acquire_lock(data, "the TUI collector (otd_collector.py)")
+    if problem:
+        raise SystemExit("Not started: " + problem)
+    atexit.register(release_lock, data)
     static = None
     try:
         static = load_static(a.gtfs)
@@ -792,6 +898,7 @@ def main():
     if static is None:
         print(f"Note: no GTFS in '{a.gtfs}/' -> trip/route match columns will stay empty.")
     c = Collector(FeedManager(primary, sources), static, data, max(MIN_INTERVAL, a.interval), save_raw=a.save_raw)
+    c.seed_last_seen()
     if a.plain or a.once or not sys.stdout.isatty():
         run_plain(c, a.once)
     else:

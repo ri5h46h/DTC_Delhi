@@ -73,7 +73,7 @@ def _r(x, n=0):
 class Dash:
     def __init__(self, demo=False, gtfs=None, models=None, eta_table=None, using_otd=False,
                  use_ai=True, use_shapes=True, refresh=15, eta="history", headways=None,
-                 monitor_every=60.0, monitor_dir=None):
+                 monitor_every=60.0, monitor_dir=None, collect_dir=None):
         self.demo, self.using_otd, self.use_ai, self.use_shapes = demo, using_otd, use_ai, use_shapes
         self.gtfs = str(gtfs or ROOT / ex.GTFS_DIR)
         self.models = str(models or ROOT / ex.MODELS_DIR)
@@ -89,6 +89,8 @@ class Dash:
         self._planner = None
         self.monitor = None
         self.monitor_every, self.monitor_dir = float(monitor_every), monitor_dir
+        self.collect_dir = collect_dir  # folder the collector page saves into (default: data/, or data_demo/ in demo mode)
+        self.collector = None           # the (switched off) collector of the collector page, see dashboard/collect.py
 
     # ------------------------------------------------------------ start / stop
     def start(self, background=True):
@@ -125,6 +127,12 @@ class Dash:
                 self.live_error = (f"no {ex.LABEL[name]} key found; put it in .env "
                                    f"({'OTD_API_KEY' if self.using_otd else 'TSTACK_API_KEY'}). Live buses are off.")
         self.loaded_in_s = time.time() - t0
+        try:                                             # the collector page: listens to the downloads of this dashboard, OFF until the switch is turned on
+            from dashboard import collect
+            collect.attach(self)
+        except Exception as e:                           # it must never stop the dashboard
+            self.collector = None
+            self.notes.append(f"The collector page is not available: {type(e).__name__}: {e}")
         from dashboard.monitor import Monitor
         folder = self.monitor_dir
         if folder is None and self.demo:                 # demo numbers must never be mixed into the real files in data/live_monitor
@@ -149,6 +157,8 @@ class Dash:
         self.ctl.force.set()
         if self.monitor is not None:
             self.monitor.stop()
+        if self.collector is not None:
+            self.collector.stop()
 
     # ------------------------------------------------------------ live monitoring (dashboard/monitor.py)
     def monitor_live(self):
@@ -586,6 +596,7 @@ class Dash:
                       "network_factor": None if tf is None else round(tf, 3), "traffic_events": tf_n, "traffic_note": tf_why,
                       "eta_model": {"loaded": f.ai is not None, "state": ai_state, "error": f.ai_err,
                                     "events_10min": events, "warm_after_events": f.ai_warm_min}},
+            "recording": bool(self.collector and self.collector.recording), "collector": self.collector is not None,
             "eta_default": f.eta_mode, "notes": self.notes}
 
     def _on_fallback(self):

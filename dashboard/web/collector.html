@@ -132,6 +132,11 @@
   .ev time { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
   .ev.warn { color: var(--aink); } .ev.err { color: var(--red); }
   .dim { color: var(--muted); }
+  .stepper { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; vertical-align: middle; background: var(--surface); }
+  .stepper button { border: 0; background: none; color: var(--muted); width: 24px; height: 22px; padding: 0; font: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
+  .stepper button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .stepper button:disabled { color: var(--disabled); cursor: default; }
+  .stepper b { padding: 0 8px; min-width: 52px; text-align: center; border-left: 1px solid var(--line); border-right: 1px solid var(--line); font-variant-numeric: tabular-nums; color: var(--ink); }
   .link { background: none; border: 0; padding: 0; color: var(--gtext); cursor: pointer; font: inherit; font-size: 12.5px; text-decoration: underline; text-underline-offset: 2px; }
 </style>
 </head>
@@ -235,6 +240,11 @@ $("#fetch").onclick = () => call("/collector/fetch");
 $("#raw").onchange = () => { $("#rawl").classList.toggle("on", $("#raw").checked); if (S && S.on) call("/collector/raw?on=" + $("#raw").checked); };
 $("#expl").onclick = () => { showEx = !showEx; $("#stages").classList.toggle("nox", !showEx); $("#expl").textContent = showEx ? "hide explanations" : "show explanations"; };
 
+function stepper(v) {
+  const bt = (t, d, tip) => h("button", { type: "button", "data-tip": tip, disabled: (d < 0 && v <= 10) || (d > 0 && v >= 300) ? "" : null, onclick: async () => {
+    await fetch("/live/refresh?seconds=" + (v + d), { method: "POST" }); poll(); } }, t);
+  return h("span", { class: "stepper" }, bt("\u2212", -5, "Download more often (5 s less, minimum 10 s)"), h("b", {}, v + " s"), bt("+", 5, "Download less often (5 s more)"));
+}
 const n = (x) => (x === null || x === undefined ? "–" : Number(x).toLocaleString());
 function render() {
   if (!S) return;
@@ -257,7 +267,7 @@ function render() {
   if (!busy) { $("#raw").checked = S.on ? S.save_raw : $("#raw").checked; $("#rawl").classList.toggle("on", $("#raw").checked); }
   const err = $("#err"); err.hidden = !S.error; err.textContent = S.error || "";
   const meta = [h("span", {}, "Folder ", h("b", {}, S.folder + (S.demo ? "  (demo: fake buses)" : ""))),
-                h("span", {}, "Download every ", h("b", {}, S.refresh_s + " s"), " (set when the dashboard starts, option --refresh)")];
+                h("span", {}, "Download every ", stepper(S.refresh_s), " (the dashboard and the collector share the downloads)")];
   if (S.on && S.next_in_s !== null) meta.push(h("span", {}, "Next download in ", h("b", { class: "num" }, Math.round(S.next_in_s) + " s")));
   if (S.running_min !== null) meta.push(h("span", {}, "Running ", h("b", {}, S.running_min + " min")));
   if (S.feed) meta.push(h("span", {}, "Feed now ", h("b", { class: "feedchip" + (S.feed.fallback ? " warn" : "") }, S.feed.text)));

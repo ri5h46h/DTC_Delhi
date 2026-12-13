@@ -209,4 +209,29 @@ d7.live_error = "no TSTACK key"
 s7 = d7.collector.start()
 check(not s7["on"] and "no TSTACK key" in s7["error"], "no live feed (no key): says so instead of turning on")
 
+# ---- the refresh time can be changed while running, for the dashboard and the collector together
+import threading  # noqa: E402
+d8 = new_dash(str(tmp / "h"))
+check(d8.refresh == 10 and d8.set_refresh(25) == 25 and d8.refresh == 25, "set_refresh: new refresh time is used")
+check(d8.set_refresh(3) == 10 and d8.set_refresh(9999) == 300 and d8.set_refresh(14.6) == 15, "set_refresh: kept between 10 and 300 seconds")
+turn_on(d8.collector)
+d8.set_refresh(40)
+d8.source.fetch()
+check(d8.collector.state()["refresh_s"] == 40 and d8.collector.col.interval == 40, "collector page and collector follow the same refresh time")
+d8.collector.stop()
+fo = core._Force()
+val = {"s": 100}
+fo.interval_fn = lambda: val["s"]
+done = {}
+th = threading.Thread(target=lambda: done.update(t=(lambda r: (time.time(), r))(fo.wait(100))))
+t0 = time.time(); th.start()
+time.sleep(0.8); val["s"] = 2                                              # a shorter time is used by the wait that is already running
+th.join(6)
+check(not th.is_alive() and 1.5 < done["t"][0] - t0 < 3.5 and done["t"][1] is False, f"a running wait uses the new refresh time at once ({done['t'][0] - t0:.1f} s instead of 100 s)")
+fo2 = core._Force()
+fo2.interval_fn = lambda: 100
+th2 = threading.Thread(target=lambda: done.update(r=fo2.wait(100)))
+th2.start(); time.sleep(0.6); fo2.set(); th2.join(3)
+check(not th2.is_alive() and done["r"] is True, "fetch now still wakes the wait at once")
+
 print(f"\nAll {ok} checks passed.")

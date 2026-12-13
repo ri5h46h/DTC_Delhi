@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "explorer"))
 import delhi_bus_tui as ex  # noqa: E402  (the explorer; importing it does not start anything)
 
+MIN_REFRESH_S, MAX_REFRESH_S = 10, 300      # seconds between two feed requests (not below 10, like the collector)
 STALE_S = 300          # a bus whose last ping is older than this is not shown
 MAX_ETA_S = 5400       # ETAs above 90 minutes are hidden
 AT_STOP_M = 30         # closer than this to the stop = "at the stop"
@@ -51,10 +52,20 @@ class _Force(threading.Event):
     """fetch_loop waits on this event between two feed requests. We note when the wait starts, so the page can count down."""
     wait_started = None
     wait_timeout = 0.0
+    interval_fn = None          # when set: how long to wait, asked again every half second, so a new refresh time works at once
 
     def wait(self, timeout=None):
-        self.wait_started, self.wait_timeout = time.time(), float(timeout or 0.0)
-        return super().wait(timeout)
+        start = time.time()
+        self.wait_started, self.wait_timeout = start, float(timeout or 0.0)
+        if self.interval_fn is None:
+            return super().wait(timeout)
+        while True:
+            self.wait_timeout = float(self.interval_fn())
+            left = start + self.wait_timeout - time.time()
+            if left <= 0:
+                return self.is_set()
+            if super().wait(min(left, 0.5)):
+                return True
 
 
 class _Ctl:
@@ -82,6 +93,7 @@ class Dash:
         self.refresh, self.eta = refresh, eta
         self.static = self.fleet = self.source = None
         self.ctl = _Ctl()
+        self.ctl.force.interval_fn = lambda: max(MIN_REFRESH_S, self.refresh)       # the refresh time can be changed while running (set_refresh)
         self.live_error = None         # why there is no live feed (no key ...), or None
         self.notes = []                # things the user should know (no table, no models ...)
         self.loaded_in_s = None
@@ -151,6 +163,11 @@ class Dash:
             rows, hts = self.source.fetch()
             self.fleet.update(rows, hts)
             self.fleet.ai_step()
+
+    def set_refresh(self, seconds):
+        """New time between two feed requests, for the dashboard and the collector together (they share the downloads). Returns the value used."""
+        self.refresh = int(max(MIN_REFRESH_S, min(MAX_REFRESH_S, round(float(seconds)))))
+        return self.refresh
 
     def stop(self):
         self.ctl.quit = True

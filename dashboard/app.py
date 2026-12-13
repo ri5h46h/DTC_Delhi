@@ -141,6 +141,11 @@ def live_status():
     return dash().status()
 
 
+@app.post("/live/refresh", summary="Change the time between two feed requests (dashboard and collector together; 10 to 300 s)")
+def live_refresh(seconds: int = Query(..., ge=10, le=300)):
+    return {"refresh_s": dash().set_refresh(seconds)}
+
+
 @app.get("/live/stop", summary="Buses coming to one stop, soonest first")
 def live_stop(stop_id: str = Query(..., description="GTFS stop_id"),
               max_buses: int = Query(8, ge=1, le=30),

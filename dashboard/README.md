@@ -14,7 +14,7 @@ The features of the terminal explorer are moved here one by one. Monitoring and 
 | Live monitor | `monitor.py` | Saves one measurement of the whole feed every minute (`data/live_monitor/<date>.csv`) and finds slow road stretches (hotspots), slow routes, bunched buses, long gaps and halted buses; compares the speed now with the usual speed of the hour |
 | Usual speed | `build_speed_by_hour.py` | Makes `data/speed_by_hour.csv` (median speed per hour, weekday / weekend) from our collected days. Used for "now vs usual" |
 | Collector page | `collect.py`, `web/collector.html` | Saves the dashboard's own downloads into `data/clean`, `health`, `raw` with the same rules as the terminal collector (switch, OFF by default) |
-| Tests | `test_core.py`, `test_planner.py`, `test_monitor.py`, `test_collector.py` | 77, 41, 75 and 32 checks in demo mode |
+| Tests | `test_core.py`, `test_planner.py`, `test_monitor.py`, `test_collector.py` | 77, 41, 75 and 37 checks in demo mode |
 
 ## Buses tab (like the map, `r` key and bus panel of the terminal explorer)
 
@@ -53,7 +53,7 @@ A separate page, same look and theme. A **switch (OFF every time the dashboard s
 - It uses the very same `Collector` class as `collector/otd_collector.py`: the same checks and skip reasons, the same files (`data/clean/<date>.csv.gz`, `data/health/<date>.csv`, optional `data/raw/` with "Keep raw files"), the same columns. The page shows what the terminal collector shows: the feed in use (main or fallback), the 5 stages of the last poll with explanations, totals, skip reasons, the event log, today's files.
 - **Same files as the terminal collector.** If the terminal collector saved in the morning, the dashboard continues the same day file in the evening (rows are added at the end, one header), and the other way round. When the switch is turned on, the dashboard first reads today's file to remember which pings are already saved, so nothing is saved twice.
 - **Only one collector at a time.** A lock file `data/.collector.lock` (process id) is taken by whoever starts first; the second one refuses and says who is saving. A lock left by a process that no longer exists is ignored. An older terminal collector without the lock is noticed by today's file having been written to in the last 45 seconds: stop it, wait a minute, then try again.
-- The poll interval is the dashboard's refresh (`--refresh`, default 15 s, not below 10), set when the dashboard starts. Pause, Resume and Fetch now are on the page.
+- The poll interval is the dashboard's refresh time (`--refresh`, default 15 s, not below 10). Change it while running with the small **− / +** control (5 s steps, 10 to 300 s): under the "Open Analytics Monitor" button of the main page, or on the collector page. It changes the downloads of the dashboard and the collector together. Pause, Resume and Fetch now are on the collector page.
 - Recording is done by the server, not by the browser tab: closing the tab does not stop it, stopping the dashboard does. A red dot next to "Collector" in the header shows that it is recording. The switch is not remembered after a restart.
 - Demo mode saves into `data_demo/`, never into `data/`.
 - A problem inside the collector is shown on its page and can never stop the dashboard.

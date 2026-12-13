@@ -19,7 +19,7 @@ Nothing is downloaded, and the collector and dashboard are not needed (they may 
 Run from the project folder:
     uv run python analysis/parked_buses.py                       all saved days
     uv run python analysis/parked_buses.py --days 3              only the last 3 days
-    uv run python analysis/parked_buses.py --route 543AUP        also list every long standing of that route_id
+    uv run python analysis/parked_buses.py --route 543AUP        also list every long standing of that route (a short name or a route_id)
     uv run python analysis/parked_buses.py --no-gtfs             skip the "metres from route end" part (faster, sections C, E, F, G are then empty)
 Then send me  data/analysis/parked/summary.txt  (a few KB; the big episodes file stays on your Mac).
 
@@ -46,9 +46,24 @@ def load_static(gtfs):
     return ex.load_static(gtfs or str(ROOT / ex.GTFS_DIR), use_shapes=True)
 
 
-def base_number(rid):
-    """764UP -> 764, 543AUP -> 543A (so we can tell 'the same bus line, other direction')."""
-    return re.sub(r"(UP|DOWN)\d*$", "", str(rid), flags=re.I)
+def base_number(name):
+    """The route NAME without its direction: 764UP -> 764, 543AUP -> 543A (so we can tell 'the same bus line, other direction').
+    Use the short name from routes.txt: the route_id in the feed is only a number."""
+    return re.sub(r"(UP|DOWN)\d*$", "", str(name).strip(), flags=re.I)
+
+
+def route_label(names, rid):
+    """'543AUP (2453)' when the short name is known, else just the id."""
+    n = names.get(str(rid))
+    return f"{n} ({rid})" if n and str(n) != str(rid) else str(rid)
+
+
+def find_route_ids(names, wanted):
+    """What the user typed (a short name like 543AUP, or a route_id like 2453) -> the matching route_ids."""
+    w = str(wanted).strip().lower()
+    if not names:
+        return [str(wanted).strip()]
+    return sorted(rid for rid, n in names.items() if rid.lower() == w or n.strip().lower() == w)
 
 
 def episodes_of(t, x, y, radius, min_s):
@@ -184,7 +199,7 @@ def main():
     ap.add_argument("--min-minutes", type=float, default=2.0)
     ap.add_argument("--gtfs", default=None)
     ap.add_argument("--no-gtfs", action="store_true")
-    ap.add_argument("--route", default=None, help="also list every long standing of this route_id (for example 543AUP)")
+    ap.add_argument("--route", default=None, help="also list every long standing of this route: a short name like 543AUP, or a route_id like 2453")
     ap.add_argument("--out", default=str(OUT))
     a = ap.parse_args()
 
@@ -200,6 +215,9 @@ def main():
             st = load_static(a.gtfs)
         except BaseException as e:                                                                  # SystemExit too
             print(f"GTFS not loaded ({e}); continuing without 'metres from route end'.")
+    names = {str(k): str(v) for k, v in getattr(st, "routes", {}).items()} if st is not None else {}
+    if st is not None and not names:
+        print("routes.txt has no short names; route_ids are shown as they are.")
     min_s = a.min_minutes * 60
     t0 = time.time()
     eps, per_hour, tight, loose, n_rows, veh_days = [], {}, 0, 0, 0, 0
@@ -278,15 +296,18 @@ def main():
                 for k, v in s.value_counts().items():
                     P(f"   {v:>6}  {k}")
                 ch = near[near["route_after"].notna() & (near["route_after"] != near["route_last"])]
-                same = sum(base_number(x) == base_number(y) for x, y in zip(ch["route_last"], ch["route_after"]))
-                P(f"   of the {len(ch):,} that changed on leaving: {same:,} changed to the same line number (UP <-> DOWN), {len(ch) - same:,} to another line")
+                if names:
+                    same = sum(base_number(names.get(x, x)) == base_number(names.get(y, y)) for x, y in zip(ch["route_last"], ch["route_after"]))
+                    P(f"   of the {len(ch):,} that changed on leaving: {same:,} changed to the same line name without UP/DOWN (for example 764UP -> 764DOWN), {len(ch) - same:,} to another line")
+                else:
+                    P(f"   {len(ch):,} changed on leaving (UP/DOWN pairing needs the GTFS short names, not available)")
                 tch = near[near["trip_after"].notna() & (near["trip_after"] != near["trip_last"])]
                 P(f"   trip_id changed on leaving in {len(tch):,} of {int(near['trip_after'].notna().sum()):,} runs that have a later ping;  trip_id changed while standing in {int((near['trips_inside'] > 1).sum()):,}")
             # F queues
             P("\nF. DO BUSES QUEUE?   most buses of one route_id standing (3+ min) within 1000 m of the same end at the same moment")
             cc = concurrency(ep[ep["dist_end_m"].notna()], 1000, 3)
             for rid, side, mx, at, n in cc[:12]:
-                P(f"   {rid:<10}{side:<6} up to {mx} buses together   (at {time.strftime('%Y-%m-%d %H:%M', time.gmtime(at + IST))}, {n} runs in total)")
+                P(f"   {route_label(names, rid):<18}{side:<6} up to {mx} buses together   (at {time.strftime('%Y-%m-%d %H:%M', time.gmtime(at + IST))}, {n} runs in total)")
             if cc:
                 P(f"   routes with 2+ buses together: {sum(1 for c in cc if c[2] >= 2)} of {len(cc)};   with 3+: {sum(1 for c in cc if c[2] >= 3)}")
             # G routes
@@ -294,13 +315,17 @@ def main():
             if len(near):
                 g = near.groupby("route_first").agg(runs=("minutes", "size"), median_min=("minutes", "median"), median_dist_m=("dist_end_m", "median"))
                 for rid, r in g.sort_values("runs", ascending=False).head(12).iterrows():
-                    P(f"   {rid:<10}{int(r['runs']):>6} runs   median {r['median_min']:.0f} min   median {r['median_dist_m']:.0f} m from the end")
+                    P(f"   {route_label(names, rid):<18}{int(r['runs']):>6} runs   median {r['median_min']:.0f} min   median {r['median_dist_m']:.0f} m from the end")
         if a.route:
-            P(f"\nROUTE {a.route}: standing runs of 5+ min")
-            g = ep[(ep["route_first"] == a.route) & (ep["minutes"] >= 5)].sort_values("start_ts")
+            ids = find_route_ids(names, a.route)
+            P(f"\nROUTE {a.route}  (route_ids: {', '.join(route_label(names, i) for i in ids) or 'none found'}): standing runs of 5+ min")
+            if not ids and names:
+                close = sorted({n for n in names.values() if n.lower().startswith(str(a.route).lower()[:3])})[:15]
+                P(f"   no route with that name or id. Names that start the same: {', '.join(close) or 'none'}")
+            g = ep[ep["route_first"].isin(ids) & (ep["minutes"] >= 5)].sort_values("start_ts")
             for _, r in g.head(60).iterrows():
                 where = f"{r['dist_end_m']:.0f} m from {r['side']} ({r['pct']:.0f}%)" if "dist_end_m" in g and r.get("dist_end_m") == r.get("dist_end_m") else "position n/a"
-                P(f"   {r['day']} {time.strftime('%H:%M', time.gmtime(r['start_ts'] + IST))}  bus {r['vehicle_id']:<10}{r['minutes']:>6.0f} min  {where}  ping every {r['median_ping_s']:.0f} s  wander {r['wander_p95_m']:.0f} m")
+                P(f"   {r['day']} {time.strftime('%H:%M', time.gmtime(r['start_ts'] + IST))}  {route_label(names, r['route_first']):<16} bus {r['vehicle_id']:<10}{r['minutes']:>6.0f} min  {where}  ping every {r['median_ping_s']:.0f} s  wander {r['wander_p95_m']:.0f} m")
             if g.empty:
                 P("   none found")
     P("\nNotes: a bus that stands past midnight shows as 'no later ping that day' because each day is its own file. Positions come from the route line of the first route_id seen in the run.")

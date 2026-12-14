@@ -181,6 +181,39 @@ check(A.key not in [x["vehicle"] for x in m.halted(now)["halted"]], "halted: a b
 f.age = real_age
 A.ts = now - 10
 
+# ---- standing buses (5+ minutes within 30 m) are left out of bunching and long gaps, and only counted
+m.anchor.clear()
+m.headways = SimpleNamespace(loaded=True, gap_s=lambda r, hh, w: usual if r == rid else None)     # the gap table of the bunching tests again
+for b in (A, B, C):
+    b.ts = now - 10
+place(A, p0); place(B, p0 + 100); place(C, p0 + 3100)
+snap_(); bn = snap_()
+check(len(bn["bunched"]) == 1 and bn["n_standing_left_out"] == 0, "standing: a normal bunched pair is still found, nobody left out")
+check(bn["stand_min_minutes"] == 5 and bn["stand_radius_m"] == 30, "standing: the answer says the rule (5 min, 30 m)")
+m.anchor[B.key] = (B.lat, B.lon, B.ts - 240)                    # 4 minutes in the same place
+bn = snap_()
+check(len(bn["bunched"]) == 1 and bn["n_standing_left_out"] == 0, "standing: 4 minutes is not enough, the pair stays bunched")
+m.anchor[B.key] = (B.lat, B.lon, B.ts - 330)                    # 5.5 minutes
+bn = snap_()
+check(not bn["bunched"] and bn["n_standing_left_out"] == 1, "standing: 5.5 min in the same place -> not bunched, counted as left out")
+check(all(B.key not in (g["rear"], g["front"]) for g in bn["long_gaps"]), "standing: a standing bus is not part of any long gap either")
+check(B.key in [x["vehicle"] for x in m.halted(now)["halted"]], "standing: the Halted list still shows it (same rule)")
+m.anchor[B.key] = (B.lat, B.lon, B.ts)                          # it moved: the tracker starts again
+snap_(); bn = snap_()
+check(len(bn["bunched"]) == 1 and bn["n_standing_left_out"] == 0, "standing: a bus that moves again is back in the check")
+m.anchor[A.key] = (A.lat, A.lon, A.ts - 330)
+m.anchor[B.key] = (B.lat, B.lon, B.ts - 330)
+place(A, p0); place(B, p0 + 100)
+bn = snap_()
+check(not bn["bunched"] and bn["n_standing_left_out"] == 2, "standing: both buses of a pair standing -> both counted")
+place(A, 50.0); place(B, 120.0)
+bn = snap_()
+check(bn["n_standing_left_out"] == 0, "standing: buses waiting in the terminal area are not counted here (they are skipped before)")
+m.anchor.pop(B.key)
+check(m.standing_s(B) == 0.0, "standing: a bus the tracker has not seen yet counts as not standing")
+m.anchor.clear()
+place(A, p0); place(B, p0 + 100)
+
 # ---- slow routes (faked AI numbers)
 f.ai_warm_min = 1
 

@@ -300,6 +300,19 @@
 
   /* theme switch in the header: system / light / dark */
   #livepill { margin-left: auto; }
+  .collink { align-self: center; font-size: 13px; color: var(--gtext); text-decoration: none; border: 1px solid var(--gline); background: var(--gtint); padding: 3px 10px; border-radius: 6px; flex: none; display: flex; align-items: center; gap: 7px; }
+  .collink:hover { background: var(--gtint2); }
+  .recdot[hidden], .collink[hidden] { display: none; }
+  .recdot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); display: inline-block; animation: recpulse 1.4s infinite; }
+  @keyframes recpulse { 50% { opacity: .35; } }
+  .mapfloat { position: absolute; right: 12px; z-index: 1000; box-shadow: 0 1px 4px rgba(30,37,34,.22); background: var(--card); }
+  #themesw.mapfloat { top: 52px; }
+  .stepper { top: 88px; display: flex; align-items: center; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; height: 28px; font-size: 13px; }
+  .stepper button { border: 0; background: none; color: var(--muted); width: 28px; height: 100%; padding: 0; font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+  .stepper button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .stepper button:disabled { color: var(--disabled); cursor: default; }
+  .stepper span { padding: 0 8px; min-width: 76px; text-align: center; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; border-left: 1px solid var(--line); border-right: 1px solid var(--line); height: 100%; display: flex; align-items: center; justify-content: center; gap: 5px; }
+  .stepper span::before { content: "\21bb"; color: var(--muted); font-weight: 400; }
   .themesw { display: flex; align-self: center; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); flex: none; }
   .themesw button { border: 0; border-right: 1px solid var(--line); background: none; color: var(--muted); width: 30px; height: 26px; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; }
   .themesw button:last-child { border-right: 0; }
@@ -319,11 +332,7 @@
 <header>
   <h1>Delhi bus dashboard <span>AI arrival times learned from real bus data</span></h1>
   <div id="livepill"><i></i><span class="feedchip" id="feedchip" hidden></span><span id="pilltext">checking live feed</span><span class="unres" id="unres" hidden></span><span id="traffic" hidden></span><span id="aitext"></span><span class="cd" id="cd" hidden></span></div>
-  <div class="themesw" id="themesw" role="group" aria-label="Colour theme">
-    <button type="button" data-pref="system" data-tip="Follow the system (Mac) theme" aria-label="System theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="2.5" width="12.4" height="8.2" rx="1.2"/><path d="M5.5 13.5h5M8 10.7v2.8"/></svg></button>
-    <button type="button" data-pref="light" data-tip="Light theme" aria-label="Light theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/></svg></button>
-    <button type="button" data-pref="dark" data-tip="Dark theme" aria-label="Dark theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z"/></svg></button>
-  </div>
+  <a class="collink" id="collink" href="/collector" data-tip="Save the live feed into data/ (separate page, switch OFF by default)">Collector<i class="recdot" id="recdot" hidden></i></a>
 </header>
 
 <main>
@@ -391,6 +400,12 @@
 
   <div id="map"></div>
   <button id="monbtn" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13.5h12"/><path d="M3.5 13.5V8.5M8 13.5V3M12.5 13.5V6.5"/></svg><span id="monlabel">Open Analytics Monitor</span></button>
+  <div class="themesw mapfloat" id="themesw" role="group" aria-label="Colour theme">
+    <button type="button" data-pref="system" data-tip="Follow the system (Mac) theme" aria-label="System theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="2.5" width="12.4" height="8.2" rx="1.2"/><path d="M5.5 13.5h5M8 10.7v2.8"/></svg></button>
+    <button type="button" data-pref="light" data-tip="Light theme" aria-label="Light theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/></svg></button>
+    <button type="button" data-pref="dark" data-tip="Dark theme" aria-label="Dark theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z"/></svg></button>
+  </div>
+  <div class="stepper mapfloat" id="refsw" role="group" aria-label="Seconds between feed downloads"><button type="button" id="refminus" data-tip="Download more often (5 s less)" aria-label="Download more often">&minus;</button><span id="refval" data-tip="Seconds between two downloads of the live feed. It changes the dashboard and the collector together, because they share the downloads. Minimum 10 s.">15 s</span><button type="button" id="refplus" data-tip="Download less often (5 s more)" aria-label="Download less often">+</button></div>
 </main>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -1385,7 +1400,7 @@ function monitorPanel(live, hist) {
     ? [h("button", { class: "moreb", onclick: () => { bunchAll = !bunchAll; drawMonitorMap(monCache.live, monCache.all); $("#mview").replaceChildren(...monitorPanel(monCache.live, monCache.hist)); } },
         bunchAll ? `Show only the worst ${BUNCH_TOP}` : `Show all ${bn.bunched.length}${bn.n_bunched > bn.bunched.length ? " (of " + bn.n_bunched + ")" : ""}`)] : [];
   out.push(monSection("Bunched buses", C_BUNCH, bn.n_bunched, bn.available
-    ? `Groups of 2 or more buses of one route and direction, closer than ${Math.round(bn.bunch_below * 100)}% of the usual gap in ${bn.hold_updates} feed updates in a row (${bn.n_bunched_buses} buses in all${bn.n_pending ? `, ${bn.n_pending} more pair${bn.n_pending === 1 ? "" : "s"} waiting for the second update` : ""}). Pink on the map; worst first. ${bn.routes_checked} routes checked. Click a row to highlight it.` : "",
+    ? `Groups of 2 or more buses of one route and direction, closer than ${Math.round(bn.bunch_below * 100)}% of the usual gap in ${bn.hold_updates} feed updates in a row (${bn.n_bunched_buses} buses in all${bn.n_pending ? `, ${bn.n_pending} more pair${bn.n_pending === 1 ? "" : "s"} waiting for the second update` : ""}). Pink on the map; worst first. ${bn.routes_checked} routes checked.${bn.n_standing_left_out ? ` ${bn.n_standing_left_out} standing bus${bn.n_standing_left_out === 1 ? " is" : "es are"} left out (within ${bn.stand_radius_m} m for ${bn.stand_min_minutes} min or more: parked or on a break).` : ""} Click a row to highlight it.` : "",
     shown.map(groupRow).concat(moreBtn), "No bunching right now.", bn.available ? null : `Not available: ${bn.reason}.`));
   out.push(monSection("Possible long gaps", cv("--blue"), bn.n_long_gaps, bn.available
     ? `Neighbouring buses more than ${bn.long_above}× the usual gap apart. Only possible: a bus missing from the feed looks the same. Blue dashed on the map.` : "",
@@ -1532,6 +1547,27 @@ function tickCountdown() {
 }
 setInterval(tickCountdown, 500);
 
+// refresh time (seconds between two downloads of the feed): the same for the dashboard and the collector
+let refreshS = 15;
+const REF_MIN = 10, REF_MAX = 300, REF_STEP = 5;
+function showRefresh(v) {
+  if (v === null || v === undefined) return;
+  refreshS = v;
+  $("#refval").textContent = v + " s";
+  $("#refminus").disabled = v <= REF_MIN; $("#refplus").disabled = v >= REF_MAX;
+}
+let refBusy = false;
+async function setRefresh(delta) {
+  if (refBusy) return;
+  const v = Math.max(REF_MIN, Math.min(REF_MAX, refreshS + delta));
+  if (v === refreshS) return;
+  refBusy = true; showRefresh(v);
+  try { await fetch("/live/refresh?seconds=" + v, { method: "POST" }); } catch (e) { /* the next status poll shows the real value */ }
+  refBusy = false; lastPoll = 0; refreshLive();
+}
+$("#refminus").onclick = () => setRefresh(-REF_STEP);
+$("#refplus").onclick = () => setRefresh(REF_STEP);
+
 async function refreshLive() {
   if (polling) return;
   polling = true; lastPoll = performance.now();
@@ -1540,7 +1576,11 @@ async function refreshLive() {
   try {
     const s = await (await fetch("/live/status")).json();
     LIVE_ON = !!s.enabled;
+    $("#collink").hidden = s.collector === false;
+    $("#recdot").hidden = !s.recording;
+    $("#collink").setAttribute("data-tip", s.recording ? "Recording: the dashboard's downloads are being saved into data/. Click to open the collector page." : "Save the live feed into data/ (separate page, switch OFF by default)");
     const m = s.model, f = s.feed, em = m.eta_model || {};
+    showRefresh(f.refresh_s);
     NOTES = [...(s.notes || [])];
     if (s.reason) NOTES.push(s.reason);
     if (f.note) NOTES.push(f.note);

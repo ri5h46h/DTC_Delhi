@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "explorer"))
 import delhi_bus_tui as ex  # noqa: E402  (the explorer; importing it does not start anything)
 
+MIN_REFRESH_S, MAX_REFRESH_S = 10, 300      # seconds between two feed requests (not below 10, like the collector)
 STALE_S = 300          # a bus whose last ping is older than this is not shown
 MAX_ETA_S = 5400       # ETAs above 90 minutes are hidden
 AT_STOP_M = 30         # closer than this to the stop = "at the stop"
@@ -51,10 +52,20 @@ class _Force(threading.Event):
     """fetch_loop waits on this event between two feed requests. We note when the wait starts, so the page can count down."""
     wait_started = None
     wait_timeout = 0.0
+    interval_fn = None          # when set: how long to wait, asked again every half second, so a new refresh time works at once
 
     def wait(self, timeout=None):
-        self.wait_started, self.wait_timeout = time.time(), float(timeout or 0.0)
-        return super().wait(timeout)
+        start = time.time()
+        self.wait_started, self.wait_timeout = start, float(timeout or 0.0)
+        if self.interval_fn is None:
+            return super().wait(timeout)
+        while True:
+            self.wait_timeout = float(self.interval_fn())
+            left = start + self.wait_timeout - time.time()
+            if left <= 0:
+                return self.is_set()
+            if super().wait(min(left, 0.5)):
+                return True
 
 
 class _Ctl:
@@ -73,7 +84,7 @@ def _r(x, n=0):
 class Dash:
     def __init__(self, demo=False, gtfs=None, models=None, eta_table=None, using_otd=False,
                  use_ai=True, use_shapes=True, refresh=15, eta="history", headways=None,
-                 monitor_every=60.0, monitor_dir=None):
+                 monitor_every=60.0, monitor_dir=None, collect_dir=None):
         self.demo, self.using_otd, self.use_ai, self.use_shapes = demo, using_otd, use_ai, use_shapes
         self.gtfs = str(gtfs or ROOT / ex.GTFS_DIR)
         self.models = str(models or ROOT / ex.MODELS_DIR)
@@ -82,6 +93,7 @@ class Dash:
         self.refresh, self.eta = refresh, eta
         self.static = self.fleet = self.source = None
         self.ctl = _Ctl()
+        self.ctl.force.interval_fn = lambda: max(MIN_REFRESH_S, self.refresh)       # the refresh time can be changed while running (set_refresh)
         self.live_error = None         # why there is no live feed (no key ...), or None
         self.notes = []                # things the user should know (no table, no models ...)
         self.loaded_in_s = None
@@ -89,6 +101,8 @@ class Dash:
         self._planner = None
         self.monitor = None
         self.monitor_every, self.monitor_dir = float(monitor_every), monitor_dir
+        self.collect_dir = collect_dir  # folder the collector page saves into (default: data/, or data_demo/ in demo mode)
+        self.collector = None           # the (switched off) collector of the collector page, see dashboard/collect.py
 
     # ------------------------------------------------------------ start / stop
     def start(self, background=True):
@@ -125,6 +139,12 @@ class Dash:
                 self.live_error = (f"no {ex.LABEL[name]} key found; put it in .env "
                                    f"({'OTD_API_KEY' if self.using_otd else 'TSTACK_API_KEY'}). Live buses are off.")
         self.loaded_in_s = time.time() - t0
+        try:                                             # the collector page: listens to the downloads of this dashboard, OFF until the switch is turned on
+            from dashboard import collect
+            collect.attach(self)
+        except Exception as e:                           # it must never stop the dashboard
+            self.collector = None
+            self.notes.append(f"The collector page is not available: {type(e).__name__}: {e}")
         from dashboard.monitor import Monitor
         folder = self.monitor_dir
         if folder is None and self.demo:                 # demo numbers must never be mixed into the real files in data/live_monitor
@@ -144,11 +164,18 @@ class Dash:
             self.fleet.update(rows, hts)
             self.fleet.ai_step()
 
+    def set_refresh(self, seconds):
+        """New time between two feed requests, for the dashboard and the collector together (they share the downloads). Returns the value used."""
+        self.refresh = int(max(MIN_REFRESH_S, min(MAX_REFRESH_S, round(float(seconds)))))
+        return self.refresh
+
     def stop(self):
         self.ctl.quit = True
         self.ctl.force.set()
         if self.monitor is not None:
             self.monitor.stop()
+        if self.collector is not None:
+            self.collector.stop()
 
     # ------------------------------------------------------------ live monitoring (dashboard/monitor.py)
     def monitor_live(self):
@@ -586,6 +613,7 @@ class Dash:
                       "network_factor": None if tf is None else round(tf, 3), "traffic_events": tf_n, "traffic_note": tf_why,
                       "eta_model": {"loaded": f.ai is not None, "state": ai_state, "error": f.ai_err,
                                     "events_10min": events, "warm_after_events": f.ai_warm_min}},
+            "recording": bool(self.collector and self.collector.recording), "collector": self.collector is not None,
             "eta_default": f.eta_mode, "notes": self.notes}
 
     def _on_fallback(self):

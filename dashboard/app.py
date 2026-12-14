@@ -81,6 +81,56 @@ def home():
     return FileResponse(ROOT / "dashboard" / "web" / "index.html")
 
 
+@app.get("/collector", include_in_schema=False)
+def collector_page():
+    return FileResponse(ROOT / "dashboard" / "web" / "collector.html")
+
+
+def _collector():
+    c = dash().collector
+    if c is None:
+        raise HTTPException(404, "the collector is not available in this dashboard (see the notes in /live/status)")
+    return c
+
+
+@app.get("/collector/state", summary="The collector page: switch, last poll, totals, skip reasons, event log, today's files")
+def collector_state():
+    return _collector().state()
+
+
+@app.post("/collector/start", summary="Turn recording ON (it is OFF whenever the dashboard starts): save the dashboard's downloads like the terminal collector")
+def collector_start(raw: bool = Query(False, description="also keep every untouched download in data/raw/ (large)")):
+    return _collector().start(save_raw=raw)
+
+
+@app.post("/collector/stop", summary="Turn recording OFF")
+def collector_stop():
+    c = _collector()
+    c.stop()
+    return c.state()
+
+
+@app.post("/collector/pause", summary="Pause or resume saving without turning the collector off")
+def collector_pause(paused: bool = Query(True)):
+    c = _collector()
+    c.pause(paused)
+    return c.state()
+
+
+@app.post("/collector/raw", summary="Save the untouched downloads in data/raw/ (on or off)")
+def collector_raw(on: bool = Query(...)):
+    c = _collector()
+    c.set_raw(on)
+    return c.state()
+
+
+@app.post("/collector/fetch", summary="Ask the dashboard for a new download now")
+def collector_fetch():
+    c = _collector()
+    c.fetch_now()
+    return c.state()
+
+
 @app.get("/health", summary="What is loaded (stops, routes, history table)")
 def health():
     return dash().health()
@@ -89,6 +139,11 @@ def health():
 @app.get("/live/status", summary="Live feed, AI ETA state and notes (used by the status pill)")
 def live_status():
     return dash().status()
+
+
+@app.post("/live/refresh", summary="Change the time between two feed requests (dashboard and collector together; 10 to 300 s)")
+def live_refresh(seconds: int = Query(..., ge=10, le=300)):
+    return {"refresh_s": dash().set_refresh(seconds)}
 
 
 @app.get("/live/stop", summary="Buses coming to one stop, soonest first")

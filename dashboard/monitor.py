@@ -9,6 +9,8 @@ What it does
                On start the last 24 hours are read back, so the charts are not empty after a restart.
   * SLOW ROUTES  routes whose observed / normal stop-to-stop time of the last 20 minutes is high (from the AI engine, eta/live_eta.py).
   * BUNCHING     two buses of the same route and direction that are much closer in TIME than the usual gap (default: under 25%).
+                 A bus that has stood within 30 m for 5 minutes or more (parked, on a break) is left out and only counted, because it
+                 is not running with the others. It is judged by position over time only, never by route_id or trip_id changes.
   * LONG GAPS    two neighbouring buses much farther apart than the usual gap (default: over 2x). Only "possible": a bus that is
                  missing from the feed looks like a gap.
   * HOTSPOTS     road stretches (one stop to the next) where the buses of ALL routes together took clearly longer than normal in the
@@ -455,19 +457,29 @@ class Monitor:
         pts = pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])
         return [[round(x, 6), round(y, 6)] for x, y in pts]
 
+    def standing_s(self, b):
+        """Seconds this bus has stayed within HALT_RADIUS_M of one spot (0 if the tracker has not seen it yet).
+        The tracker only learns about a bus while the dashboard is running, so after a restart it takes 5 minutes to know."""
+        a = self.anchor.get(b.key)
+        return max(0.0, b.ts - a[2]) if a else 0.0
+
     def _scan(self, now):
         """Every pair of neighbouring buses of the same route and direction (one feed snapshot).
-        Only buses that are fresh (heard from in the last 2 min), sure about their direction, on their route line and not in the
-        terminal areas are used. Returns {"routes": [{rid, pat, usual, items, pairs}], "checked": n}."""
+        Only buses that are fresh (heard from in the last 2 min), sure about their direction, on their route line, not in the
+        terminal areas and not standing still (5 minutes or more within 30 m) are used; the standing ones are only counted.
+        Returns {"routes": [{rid, pat, usual, items, pairs}], "checked": n, "standing": n}."""
         d, f = self.dash, self.dash.fleet
         ex = self.dash_ex()
         hour, weekend = self._when(now)
-        groups = {}
+        groups, standing = {}, 0
         for b in list(f.buses.values()):
             if not b.route_id or f.age(b) > FRESH_S:
                 continue
             a = f.assignment(b)
             if not a or a.conf == "guess" or a.perp > ex.OFF_ROUTE_M or a.prog < END_ZONE_M or a.prog > a.pat.total - END_ZONE_M:
+                continue
+            if self.standing_s(b) >= HALT_MIN_S:                        # parked or on a break: not running with the others
+                standing += 1
                 continue
             groups.setdefault((a.pat.route_id, a.pat.direction), []).append((a.prog, b, a.pat))
         routes, checked = [], 0
@@ -485,7 +497,7 @@ class Monitor:
                 pairs.append({"i": i, "dt": dt, "from_data": from_data, "key": (b0.key, b1.key),
                               "bunched": dt < BUNCH_FRAC * usual, "long": dt > GAP_FACTOR * usual and usual <= MAX_USUAL_GAP_S})
             routes.append({"rid": rid, "pat": items[0][2], "usual": usual, "items": items, "pairs": pairs})
-        return {"routes": routes, "checked": checked, "hour": hour, "weekend": weekend}
+        return {"routes": routes, "checked": checked, "standing": standing, "hour": hour, "weekend": weekend}
 
     def _track_bunching(self, now):
         """Once per feed snapshot: scan the pairs and count in how many snapshots in a row each bunched pair has been close."""
@@ -553,6 +565,7 @@ class Monitor:
         return {"available": True, "reason": None, "bunched": bunched[:25], "n_bunched": len(bunched),
                 "n_bunched_buses": sum(g["size"] for g in bunched), "n_pending": n_pending, "hold_updates": BUNCH_HOLD,
                 "long_gaps": longs, "n_long_gaps": sum(1 for r in scan["routes"] for pr in r["pairs"] if pr["long"]), "routes_checked": scan["checked"],
+                "n_standing_left_out": scan["standing"], "stand_min_minutes": HALT_MIN_S / 60, "stand_radius_m": HALT_RADIUS_M,
                 "bunch_below": BUNCH_FRAC, "long_above": GAP_FACTOR, "hour_ist": scan["hour"], "weekend": scan["weekend"]}
 
     def halted(self, now=None):
@@ -563,7 +576,7 @@ class Monitor:
             b = f.buses.get(key)
             if b is None or f.age(b) > FRESH_S:
                 continue
-            dur = b.ts - since
+            dur = self.standing_s(b)
             if dur < HALT_MIN_S:
                 continue
             a = f.assignment(b)

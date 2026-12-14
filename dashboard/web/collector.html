@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+  /* theme first, before anything is painted: saved choice (system / light / dark) -> data-theme on <html> */
+  (function () {
+    var pref = "system";
+    try { pref = localStorage.getItem("dtc-theme") || "system"; } catch (e) {}
+    var dark = pref === "dark" || (pref === "system" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    document.documentElement.setAttribute("data-pref", pref);
+  })();
+</script>
+<title>Delhi bus dashboard: collector</title>
+<style>
+  :root {
+    --paper: #f4f1ea;
+    --card: #fbfaf6;
+    --ink: #1e2522;
+    --muted: #68716b;
+    --line: #d9d5c9;
+    --green: #12654a;
+    --green-dark: #0d4b37;
+    --amber: #b86e12;
+    --red: #b3342b;
+    --blue: #2b5f9e;
+    /* colours that used to be written directly in the rules (light theme) */
+    --surface: #fff;            /* inputs, buttons, lists */
+    --hover: #f1eee6;           /* row hover */
+    --line2: #efece3;
+    --gtint: #eef6f2; --gtint2: #e4efe9; --gline: #a9cbbd;     /* pale green chips and badges */
+    --gtext: #12654a; --gdtext: #0d4b37;                       /* green as text colour */
+    --atint: #fbf3e4; --aline: #e3c496; --aink: #8a5a00;       /* pale amber warnings */
+    --rline: #e0aaa5;
+    --bar: #e6e2d8; --mapbg: #e7e3d8; --focus: #9cc7b6; --disabled: #8aa89d; --dot-off: #aaa;
+    --tipbg: #1e2522; --tipfg: #fff; --tipline: transparent;
+    --busline: #fff; --casing: #fff;
+    --on-amber: #fff; --on-red: #fff;
+    --c-green: #08805a; --c-amber: #d08a1f; --c-hot: #7a3b9e; --c-hot-ink: #5a2a75; --c-bunch: #d81b73; --c-bunch-ink: #a3124f;   /* chart colours */
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --paper: #12171a; --card: #1a2024; --ink: #e5eae6; --muted: #98a39c; --line: #2d3732;
+    --green: #1a7a5a; --green-dark: #146049; --amber: #e0a050; --red: #ef7b70; --blue: #6ea5e8;
+    --surface: #222a2e; --hover: #232c30; --line2: #2a3338;
+    --gtint: #1a3128; --gtint2: #1f3d31; --gline: #2f6a55;
+    --gtext: #4fc59b; --gdtext: #8fe0c3;
+    --atint: #2f2813; --aline: #6f5420; --aink: #e6b765;
+    --rline: #7a3a35;
+    --bar: #2e3833; --mapbg: #1b2125; --focus: #3f8c72; --disabled: #3a5148; --dot-off: #66716b;
+    --tipbg: #2a3338; --tipfg: #e5eae6; --tipline: #3b4742;
+    --busline: #cfd8d2; --casing: #12171a;
+    --on-amber: #1b140a; --on-red: #2a0f0c;
+    --c-green: #22a37a; --c-amber: #c98a25; --c-hot: #b98ae0; --c-hot-ink: #e4c9fa; --c-bunch: #f0609f; --c-bunch-ink: #ffc2dc;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--paper); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; display: flex; flex-direction: column; }
+  .num { font-variant-numeric: tabular-nums; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--card); }
+  header h1 { font-size: 16px; font-weight: 650; margin: 0; letter-spacing: 0.01em; }
+  header h1 span { font-weight: 400; color: var(--muted); margin-left: 8px; font-size: 13px; }
+  .hright { display: flex; align-items: center; gap: 12px; }
+  a.back { font-size: 13px; color: var(--gtext); text-decoration: none; border: 1px solid var(--gline); background: var(--gtint); padding: 3px 10px; border-radius: 6px; }
+  a.back:hover { background: var(--gtint2); }
+  .themesw { display: flex; align-self: center; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); flex: none; }
+  .themesw button { border: 0; border-right: 1px solid var(--line); background: none; color: var(--muted); width: 30px; height: 26px; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .themesw button:last-child { border-right: 0; }
+  .themesw button:hover { background: var(--hover); color: var(--ink); }
+  .themesw button.on { background: var(--green); color: #fff; }
+  .themesw svg { width: 15px; height: 15px; }
+  #tip { position: fixed; z-index: 3000; max-width: 320px; display: none; pointer-events: none; background: var(--tipbg); color: var(--tipfg); border: 1px solid var(--tipline);
+         font-size: 12.5px; line-height: 1.4; padding: 7px 10px; border-radius: 5px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  main { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; }
+  .wrap { max-width: 1040px; margin: 0 auto; display: grid; gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  .card h2 { font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+  .reuse { background: var(--gtint); border: 1px solid var(--gline); color: var(--gdtext); border-radius: 8px; padding: 9px 14px; font-size: 13px; }
+  .big { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  /* our own switch (not the macOS one) */
+  .sw { position: relative; width: 58px; height: 30px; border-radius: 999px; border: 1px solid var(--line); background: var(--bar); cursor: pointer; padding: 0; flex: none; transition: background .15s; }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,.35); transition: left .15s; }
+  .sw.on { background: var(--green); border-color: var(--green-dark); }
+  .sw.on::after { left: 31px; background: #fff; }
+  .sw.busy { opacity: .6; cursor: wait; }
+  .state { font-size: 16px; font-weight: 650; }
+  .state small { display: block; font-weight: 400; font-size: 12.5px; color: var(--muted); margin-top: 1px; }
+  .rec { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--dot-off); margin-right: 7px; }
+  .rec.on { background: var(--red); animation: pulse 1.4s infinite; }
+  .rec.pause { background: var(--amber); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; align-items: center; }
+  button.b { font: inherit; font-size: 13px; padding: 4px 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 6px; cursor: pointer; }
+  button.b:hover:not(:disabled) { background: var(--gtint2); }
+  button.b:disabled { color: var(--disabled); cursor: default; }
+  label.chk { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; user-select: none; }
+  .box { width: 17px; height: 17px; border: 1.5px solid var(--gline); border-radius: 4px; background: var(--surface); display: inline-flex; align-items: center; justify-content: center; color: transparent; flex: none; }
+  label.chk.on .box { background: var(--green); border-color: var(--green-dark); color: #fff; }
+  label.chk input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .warnbox { margin-top: 10px; background: var(--atint); border: 1px solid var(--aline); color: var(--aink); border-radius: 6px; padding: 8px 12px; font-size: 13px; }
+  .meta { margin-top: 10px; color: var(--muted); font-size: 12.5px; display: flex; gap: 6px 22px; flex-wrap: wrap; }
+  .meta b { color: var(--ink); font-weight: 600; }
+  .feedchip { font-weight: 600; font-size: 12px; padding: 1px 8px; border-radius: 999px; color: var(--gdtext); background: var(--gtint2); border: 1px solid var(--gline); }
+  .feedchip.warn { color: var(--aink); background: var(--atint); border-color: var(--aline); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 860px) { .two { grid-template-columns: 1fr; } }
+  .frow { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line2); font-size: 13px; }
+  .frow:last-child { border-bottom: 0; }
+  .frow span:first-child { color: var(--muted); }
+  .stage { display: grid; grid-template-columns: 82px 52px 1fr; gap: 4px 10px; padding: 5px 0; border-bottom: 1px solid var(--line2); font-size: 13px; align-items: baseline; }
+  .stage:last-child { border-bottom: 0; }
+  .stage .nm { font-weight: 650; }
+  .badge { font-size: 11.5px; font-weight: 650; text-align: center; padding: 0 6px; border-radius: 999px; border: 1px solid var(--gline); background: var(--gtint); color: var(--gdtext); }
+  .badge.WARN { background: var(--atint); border-color: var(--aline); color: var(--aink); }
+  .badge.FAIL { background: transparent; border-color: var(--rline); color: var(--red); }
+  .stage .ex { grid-column: 3; color: var(--muted); font-size: 12px; }
+  .nox .ex { display: none; }
+  .bar { height: 10px; background: var(--bar); border-radius: 5px; overflow: hidden; margin: 10px 0 2px; }
+  .bar i { display: block; height: 100%; background: var(--c-green); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .tile { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--surface); }
+  .tile b { display: block; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tile span { font-size: 12px; color: var(--muted); }
+  .skip { display: grid; grid-template-columns: 78px 108px 1fr; gap: 10px; padding: 4px 0; font-size: 13px; border-bottom: 1px solid var(--line2); }
+  .skip:last-child { border-bottom: 0; }
+  .skip b { text-align: right; font-variant-numeric: tabular-nums; }
+  .skip code, .ev code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); }
+  .ev { font-size: 12.5px; padding: 3px 0; display: flex; gap: 10px; }
+  .ev time { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+  .ev.warn { color: var(--aink); } .ev.err { color: var(--red); }
+  .dim { color: var(--muted); }
+  .stepper { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; vertical-align: middle; background: var(--surface); }
+  .stepper button { border: 0; background: none; color: var(--muted); width: 24px; height: 22px; padding: 0; font: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
+  .stepper button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .stepper button:disabled { color: var(--disabled); cursor: default; }
+  .stepper b { padding: 0 8px; min-width: 52px; text-align: center; border-left: 1px solid var(--line); border-right: 1px solid var(--line); font-variant-numeric: tabular-nums; color: var(--ink); }
+  .link { background: none; border: 0; padding: 0; color: var(--gtext); cursor: pointer; font: inherit; font-size: 12.5px; text-decoration: underline; text-underline-offset: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Delhi bus dashboard <span>Collector: save the live feed to data/</span></h1>
+  <div class="hright">
+    <a class="back" href="/" data-tip="Back to the map and the other screens">&larr; Dashboard</a>
+  <div class="themesw" id="themesw" role="group" aria-label="Colour theme">
+    <button type="button" data-pref="system" data-tip="Follow the system (Mac) theme" aria-label="System theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="2.5" width="12.4" height="8.2" rx="1.2"/><path d="M5.5 13.5h5M8 10.7v2.8"/></svg></button>
+    <button type="button" data-pref="light" data-tip="Light theme" aria-label="Light theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/></svg></button>
+    <button type="button" data-pref="dark" data-tip="Dark theme" aria-label="Dark theme"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z"/></svg></button>
+  </div>
+  </div>
+</header>
+<main>
+<div class="wrap">
+  <div class="reuse" id="reuse">The collector does not download anything itself: it saves the same downloads the dashboard already makes for its map, so the feed is asked only once per refresh, with the switch on or off.</div>
+
+  <div class="card">
+    <div class="big">
+      <button class="sw" id="sw" role="switch" aria-checked="false" aria-label="Recording on or off" data-tip="Turn saving on or off. It is always OFF when the dashboard starts."></button>
+      <div class="state" id="state"><span class="rec"></span>Checking...<small></small></div>
+      <div class="btns">
+        <label class="chk" id="rawl" data-tip="Also keep every untouched download in data/raw/ (about 100-200 MB per 5 hours). Same as --save-raw of the terminal collector."><span class="box">&#10003;</span><input type="checkbox" id="raw">Keep raw files</label>
+        <button class="b" id="pause" data-tip="Stop saving for a while without turning the collector off.">Pause</button>
+        <button class="b" id="fetch" data-tip="Ask the dashboard for a new download right now.">Fetch now</button>
+      </div>
+    </div>
+    <div class="warnbox" id="err" hidden></div>
+    <div class="meta" id="meta"></div>
+  </div>
+
+  <div class="two">
+    <div class="card"><h2>Today's files</h2><div id="files"></div>
+      <div class="dim" style="font-size:12px;margin-top:8px">If the terminal collector saved earlier today, the same files are continued: new rows are added at the end. Only one collector can save at a time.</div></div>
+    <div class="card"><h2>Totals since you turned it on</h2><div class="tiles" id="tiles"></div></div>
+  </div>
+
+  <div class="card"><h2 style="display:flex;justify-content:space-between;align-items:baseline"><span>What happened in the last poll <span class="dim" id="lastat" style="text-transform:none;letter-spacing:0"></span></span>
+    <button class="link" id="expl" style="text-transform:none;letter-spacing:0">hide explanations</button></h2>
+    <div id="stages"><div class="dim">Nothing yet. Turn the switch on.</div></div><div id="savebar"></div></div>
+
+  <div class="two">
+    <div class="card"><h2>Why rows were skipped</h2><div id="skipped"><div class="dim">Nothing skipped yet.</div></div></div>
+    <div class="card"><h2>Event log</h2><div id="events"><div class="dim">No events yet.</div></div></div>
+  </div>
+</div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) { if (k === "class") e.className = v; else if (k.startsWith("on")) e[k] = v; else if (v !== null && v !== undefined && v !== false) e.setAttribute(k, v); }
+  for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return e;
+}
+// our own tooltip (same as the dashboard)
+const tipEl = h("div", { id: "tip" }); document.body.append(tipEl);
+document.addEventListener("mouseover", (e) => {
+  const t = e.target.closest ? e.target.closest("[data-tip]") : null;
+  if (!t || !t.dataset.tip) { tipEl.style.display = "none"; return; }
+  tipEl.textContent = t.dataset.tip; tipEl.style.display = "block";
+  const r = t.getBoundingClientRect(), w = tipEl.offsetWidth, hh = tipEl.offsetHeight;
+  tipEl.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + "px";
+  tipEl.style.top = (r.bottom + 8 + hh > innerHeight ? r.top - hh - 8 : r.bottom + 8) + "px";
+});
+document.addEventListener("scroll", () => { tipEl.style.display = "none"; }, true);
+
+// theme: System / Light / Dark, the same saved choice as the dashboard
+let themePref = document.documentElement.getAttribute("data-pref") || "system";
+const sysDark = window.matchMedia ? matchMedia("(prefers-color-scheme: dark)") : null;
+function applyTheme(pref, save) {
+  themePref = pref;
+  if (save) { try { localStorage.setItem("dtc-theme", pref); } catch (e) { /* not remembered in private mode */ } }
+  const dark = pref === "dark" || (pref === "system" && !!sysDark && sysDark.matches);
+  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  document.documentElement.setAttribute("data-pref", pref);
+  document.querySelectorAll("#themesw button").forEach((b) => b.classList.toggle("on", b.dataset.pref === pref));
+}
+document.querySelectorAll("#themesw button").forEach((b) => { b.onclick = () => applyTheme(b.dataset.pref, true); });
+if (sysDark) sysDark.addEventListener("change", () => { if (themePref === "system") applyTheme("system", false); });
+applyTheme(themePref, false);
+
+let S = null, busy = false, showEx = true;
+async function call(path, method) {
+  busy = true; $("#sw").classList.add("busy");
+  try { const r = await fetch(path, { method: method || "POST" }); S = await r.json(); if (!r.ok) S = { available: false, error: S.detail || "request failed" }; }
+  catch (e) { S = { available: false, error: "the dashboard is not reachable: " + e }; }
+  busy = false; $("#sw").classList.remove("busy"); render();
+}
+async function poll() {
+  if (busy) return;
+  try { const r = await fetch("/collector/state"); const j = await r.json(); S = r.ok ? j : { available: false, error: j.detail }; }
+  catch (e) { S = { available: false, error: "the dashboard is not reachable: " + e }; }
+  render();
+}
+$("#sw").onclick = () => { if (!S || !S.available || busy) return; call(S.on ? "/collector/stop" : "/collector/start?raw=" + $("#raw").checked); };
+$("#pause").onclick = () => { if (S && S.on) call("/collector/pause?paused=" + !S.paused); };
+$("#fetch").onclick = () => call("/collector/fetch");
+$("#raw").onchange = () => { $("#rawl").classList.toggle("on", $("#raw").checked); if (S && S.on) call("/collector/raw?on=" + $("#raw").checked); };
+$("#expl").onclick = () => { showEx = !showEx; $("#stages").classList.toggle("nox", !showEx); $("#expl").textContent = showEx ? "hide explanations" : "show explanations"; };
+
+function stepper(v) {
+  const bt = (t, d, tip) => h("button", { type: "button", "data-tip": tip, disabled: (d < 0 && v <= 10) || (d > 0 && v >= 300) ? "" : null, onclick: async () => {
+    await fetch("/live/refresh?seconds=" + (v + d), { method: "POST" }); poll(); } }, t);
+  return h("span", { class: "stepper" }, bt("\u2212", -5, "Download more often (5 s less, minimum 10 s)"), h("b", {}, v + " s"), bt("+", 5, "Download less often (5 s more)"));
+}
+const n = (x) => (x === null || x === undefined ? "–" : Number(x).toLocaleString());
+function render() {
+  if (!S) return;
+  const sw = $("#sw"), st = $("#state");
+  if (S.reuse_note) $("#reuse").textContent = S.reuse_note;
+  if (S.available === false) {
+    sw.classList.remove("on"); sw.disabled = true;
+    st.replaceChildren(h("span", { class: "rec" }), "Collector not available", h("small", {}, S.error || ""));
+    return;
+  }
+  sw.disabled = false; sw.classList.toggle("on", S.on); sw.setAttribute("aria-checked", S.on);
+  let title, sub, cls = "rec";
+  if (!S.on) { title = "OFF"; sub = "Nothing is being saved."; }
+  else if (!S.ready) { title = "Starting..."; sub = "Reading today's file so that nothing is saved twice."; cls = "rec pause"; }
+  else if (S.paused) { title = "PAUSED"; sub = "Downloads are not saved until you resume."; cls = "rec pause"; }
+  else { title = "RECORDING"; sub = `Saving every download of the dashboard (every ${S.refresh_s} s).`; cls = "rec on"; }
+  st.replaceChildren(h("span", { class: cls }), title, h("small", {}, sub));
+  $("#pause").textContent = S.paused ? "Resume" : "Pause"; $("#pause").disabled = !S.on;
+  $("#fetch").disabled = false;
+  if (!busy) { $("#raw").checked = S.on ? S.save_raw : $("#raw").checked; $("#rawl").classList.toggle("on", $("#raw").checked); }
+  const err = $("#err"); err.hidden = !S.error; err.textContent = S.error || "";
+  const meta = [h("span", {}, "Folder ", h("b", {}, S.folder + (S.demo ? "  (demo: fake buses)" : ""))),
+                h("span", {}, "Download every ", stepper(S.refresh_s), " (the dashboard and the collector share the downloads)")];
+  if (S.on && S.next_in_s !== null) meta.push(h("span", {}, "Next download in ", h("b", { class: "num" }, Math.round(S.next_in_s) + " s")));
+  if (S.running_min !== null) meta.push(h("span", {}, "Running ", h("b", {}, S.running_min + " min")));
+  if (S.feed) meta.push(h("span", {}, "Feed now ", h("b", { class: "feedchip" + (S.feed.fallback ? " warn" : "") }, S.feed.text)));
+  $("#meta").replaceChildren(...meta);
+  // files
+  const f = S.files || {}, fr = (label, x) => h("div", { class: "frow" }, h("span", {}, label), h("span", { class: "num" }, x ? `${x.path}  ·  ${x.mb} MB  ·  last write ${x.modified}` : "not created yet"));
+  $("#files").replaceChildren(fr("Clean pings", f.clean), fr("Poll health", f.health),
+    h("div", { class: "frow" }, h("span", {}, "Lock"), h("span", {}, S.lock ? `process ${S.lock.pid}: ${S.lock.who}` : "free")));
+  // totals
+  const t = S.totals;
+  const tile = (v, l) => h("div", { class: "tile" }, h("b", {}, v), h("span", {}, l));
+  $("#tiles").replaceChildren(...(t ? [tile(n(t.saved), "rows saved"), tile(n(t.buses), "different buses seen"), tile(`${t.polls} (${t.ok} ok)`, "polls (ok)"),
+    tile(`${t.failed} / ${t.empty}`, "failed / empty feed"), tile(t.disk_mb + " MB", "clean data on disk"), tile(t.per_day_gb === null ? "–" : "about " + t.per_day_gb + " GB", "per day at this rate")]
+    : [h("span", { class: "dim" }, "Nothing yet.")]));
+  // last poll
+  const L = S.last;
+  $("#lastat").textContent = L ? `(at ${L.time} IST)` : "";
+  if (L) {
+    $("#stages").replaceChildren(...L.stages.map((s, i) => h("div", { class: "stage" }, h("span", { class: "nm" }, `${i + 1} ${s.name}`), h("span", { class: "badge " + s.status }, s.status), h("span", {}, s.detail), h("span", { class: "ex" }, s.explain))));
+    $("#stages").classList.toggle("nox", !showEx);
+    $("#savebar").replaceChildren(...(L.ok && L.total ? [h("div", { class: "bar" }, h("i", { style: `width:${Math.round(100 * L.kept / L.total)}%` })),
+      h("div", { class: "dim", style: "font-size:12.5px" }, `${L.kept} of ${L.total} rows were new and valid`)] : []));
+  }
+  // skipped + events
+  $("#skipped").replaceChildren(...(S.skipped && S.skipped.length ? S.skipped.map((k) => h("div", { class: "skip" }, h("b", {}, n(k.count)), h("code", {}, k.key), h("span", {}, k.reason))).concat(S.flagged ? [h("div", { class: "skip" }, h("b", {}, n(S.flagged.count)), h("code", {}, "gps_jump"), h("span", {}, S.flagged.reason))] : [])
+    : [h("div", { class: "dim" }, "Nothing skipped yet.")]));
+  $("#events").replaceChildren(...(S.events && S.events.length ? S.events.map((e) => h("div", { class: "ev " + e.level }, h("time", {}, e.time), h("span", {}, e.msg)))
+    : [h("div", { class: "dim" }, "No events yet.")]));
+}
+poll(); setInterval(poll, 2000);
+</script>
+</body>
+</html>

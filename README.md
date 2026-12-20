@@ -162,12 +162,14 @@ After you have collected some days, the usual order is:
 
 ```bash
 uv run eta/build_arrivals.py run                # 1. stop passing times      -> data/arrivals/
-uv run eta/build_eta_table.py                   # 2. typical times (history ETA) -> data/eta_table.csv.gz
+uv run eta/build_eta_table.py build             # 2. typical times (history ETA) -> data/eta_table.csv.gz
 uv run eta/train_eta_v2.py                      # 3. AI ETA models           -> models/
 uv run eta/eta_eval.py                          #    (optional) simple baselines
 uv run analytics/monitor_analytics.py run       #    monitoring and analytics -> data/analytics/
 uv run explorer/delhi_bus_tui.py                # 4. explorer with history ETA and AI ETA
 ```
+`uv run python freeze/run_chain.py` runs this whole chain in one go (Windows, Mac or Linux), shows every output on the screen and saves it in `data/freeze_<date>/` (see the top of that file for its options).
+
 Do the same again (with `build_arrivals.py run --force`) after you replace the static GTFS files, because the arrivals, the table and the models depend on them.
 
 The first run of the explorer and of the arrival script reads `stop_times.txt` (it is large) and saves a cache, so it can take a few minutes. Later runs start fast.
@@ -444,7 +446,7 @@ The question: *at a given moment, how many seconds until this bus reaches each o
 
 | Step | Command | Result |
 |---|---|---|
-| 1. typical times | `uv run eta/build_eta_table.py` (`check` and `selftest` also work) | `data/eta_table.csv.gz`: the typical (median) time between two neighbouring stops of a `route_id`. This is the **history ETA** |
+| 1. typical times | `uv run eta/build_eta_table.py build` (`check` and `selftest` also work) | `data/eta_table.csv.gz`: the typical (median) time between two neighbouring stops of a `route_id`. This is the **history ETA** |
 | 2. simple rules | `uv run eta/eta_eval.py` | typical route time, one typical speed, calculated speed, feed number: how good is each |
 | 3. model v1 | `uv run eta/train_eta.py` | first LightGBM model, with a test without the feed number |
 | 4. model v2 | `uv run eta/train_eta_v2.py` | the model used by the explorer: recent buses as inputs, a 10-90% range, saved in `models/` |
@@ -569,7 +571,7 @@ Observations from the author's own samples (October 2026). They may change over 
 | First run is slow | It is reading `stop_times.txt`. The result is cached. |
 | `AI ETA is off ...` at start | The `models/` folder has no model files, or LightGBM is not installed. Run `uv run eta/train_eta_v2.py` (and `uv sync`). The explorer then uses the history ETA. |
 | `warming up (0/100 events)` stays low | The AI needs 100 stop-to-stop events from the live feed in 10 minutes. Wait a few minutes; it does not start if the feed has problems. |
-| History ETA missing (speed ETA only) | `data/eta_table.csv.gz` was not found. Run `uv run eta/build_eta_table.py` after `build_arrivals.py`. |
+| History ETA missing (speed ETA only) | `data/eta_table.csv.gz` was not found. Run `uv run eta/build_eta_table.py build` after `build_arrivals.py`. |
 | Many buses unresolved (`u` in the `i` screen) | The static GTFS is older than the feed. Download the newest static files, then run `build_arrivals.py run --force` and the rest of the chain again. |
 | Read error in `build_arrivals.py` | The collector was writing the file. Stop it and run again. |
 

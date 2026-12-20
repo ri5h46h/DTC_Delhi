@@ -8,6 +8,7 @@ Every line that a step prints is shown on the screen AND saved in a text file, s
 Start it from the project folder (the one with eta/, collector/, data/), with the same Python that has the packages:
     uv run python freeze/run_chain.py                 the chain (steps 1-9), about 1-2 hours
     uv run python freeze/run_chain.py --cv            ... and the leave-one-day-out test at the end (long: about 2-3 hours)
+    uv run python freeze/run_chain.py --extras        ... also the simple ETA rules (11) and the first AI model (12)
     uv run python freeze/run_chain.py --only 10       only the leave-one-day-out test
     uv run python freeze/run_chain.py --from 6        carry on from step 6 (after a stop or an error)
     uv run python freeze/run_chain.py --dry-run       only show what it would run
@@ -24,6 +25,9 @@ The steps (fast ones first, so the first numbers come early):
     8 train_eta_v2     eta/train_eta_v2.py                       the AI ETA models (the main result)
     9 timetable        eta/timetable_baseline.py                 AI against the official timetable
    10 cv               eta/train_eta_v2.py --mode cv             leave-one-day-out (only with --cv or --only 10)
+   11 eta_eval         eta/eta_eval.py                           the simple ETA rules (only with --extras or --only 11)
+   12 train_eta_v1     eta/train_eta.py                          first AI model, version 1 (only with --extras or --only 12)
+   (11 and 12 run before 10; the report of the earlier days also had their tables)
 
 Results go to  data/freeze_<date>/ :  one text file per step, all_output.txt (everything), summary.txt, status.json,
 and outputs.zip (all the text files, small: this is what to send). A step that fails stops the chain (use --keep-going to go on);
@@ -31,6 +35,7 @@ the files already made stay, and --from N carries on.
 Nothing in data/clean, data/arrivals-before-the-run or the code is deleted. Step 3 and later write their normal result files.
 """
 import argparse
+import codecs
 import datetime
 import json
 import os
@@ -59,6 +64,8 @@ def steps(a):
         dict(n=7, key="speed_by_hour", title="Usual speed by hour (build_speed_by_hour)", cmd=[PY, "dashboard/build_speed_by_hour.py"]),
         dict(n=8, key="train_eta_v2", title="AI ETA models (train_eta_v2)", cmd=[PY, "eta/train_eta_v2.py"] + run),
         dict(n=9, key="timetable", title="AI against the official timetable (timetable_baseline)", cmd=[PY, "eta/timetable_baseline.py"] + run),
+        dict(n=11, key="eta_eval", title="Simple ETA rules (eta_eval)", cmd=[PY, "eta/eta_eval.py"], extra=True),
+        dict(n=12, key="train_eta_v1", title="First AI model, version 1 (train_eta)", cmd=[PY, "eta/train_eta.py"] + run, extra=True),
         dict(n=10, key="cv", title="Leave-one-day-out test (train_eta_v2 --mode cv)", cmd=[PY, "eta/train_eta_v2.py", "--mode", "cv"] + run, optional=True),
     ]
 
@@ -66,6 +73,37 @@ def steps(a):
 def hms(s):
     s = int(s)
     return f"{s // 3600}h {s % 3600 // 60:02d}m {s % 60:02d}s" if s >= 3600 else f"{s // 60}m {s % 60:02d}s"
+
+
+class CleanFile:
+    """A text file that keeps what a screen would finally show: a line that was overwritten with a carriage return
+    (the live progress line) is not saved, only normal lines are."""
+    def __init__(self, f):
+        self.f, self.buf, self.pos = f, [], 0
+
+    def write(self, text):
+        for ch in text:
+            if ch == "\r":
+                self.pos = 0
+            elif ch == "\n":
+                self.f.write("".join(self.buf).rstrip() + "\n")
+                self.buf, self.pos = [], 0
+            else:
+                if self.pos < len(self.buf):
+                    self.buf[self.pos] = ch
+                else:
+                    self.buf.append(ch)
+                self.pos += 1
+        self.f.flush()
+
+    def flush(self):
+        self.f.flush()
+
+    def close(self):
+        tail = "".join(self.buf).rstrip()
+        if tail:
+            self.f.write(tail + "\n")
+        self.f.close()
 
 
 class Tee:
@@ -194,10 +232,17 @@ def backup(tag, out):
 
 def run_command(cmd, out, env):
     out.write("$ " + " ".join(cmd) + "\n")
-    p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1)
+    p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+    dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
     try:
-        for line in p.stdout:
-            out.write(line)
+        while True:
+            chunk = os.read(p.stdout.fileno(), 4096)          # raw pieces, so that the live progress line (carriage returns) reaches the screen at once
+            if not chunk:
+                break
+            text = dec.decode(chunk)
+            if text:
+                out.write(text)
+        out.write(dec.decode(b"", final=True))
         return p.wait()
     except KeyboardInterrupt:
         p.terminate()
@@ -213,6 +258,7 @@ def main():
     ap.add_argument("--from", dest="start", type=int, default=1, help="start at this step number (default 1)")
     ap.add_argument("--only", help="run only these steps, for example 8 or 3,4")
     ap.add_argument("--cv", action="store_true", help="also run step 10, the leave-one-day-out test (long)")
+    ap.add_argument("--extras", action="store_true", help="also run step 11 (simple ETA rules) and step 12 (first AI model, version 1)")
     ap.add_argument("--threads", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="threads for the training steps (default: all cores but one)")
     ap.add_argument("--cool", type=float, default=0.0, help="seconds to pause after every trained model (cooler computer, slower)")
     ap.add_argument("--keep-going", action="store_true", help="do not stop when a step fails")
@@ -234,7 +280,10 @@ def main():
         want = {int(x) for x in a.only.split(",")}
         todo = [s for s in all_steps if s["n"] in want]
     else:
-        todo = [s for s in all_steps if s["n"] >= a.start and (not s.get("optional") or a.cv)]
+        order = [s["n"] for s in all_steps]
+        if a.start not in order:
+            sys.exit(f"There is no step {a.start}.")
+        todo = [s for s in all_steps[order.index(a.start):] if (not s.get("optional") or a.cv) and (not s.get("extra") or a.extras)]
     outdir = Path(a.out) if a.out else ROOT / "data" / f"freeze_{a.tag}"
     if a.dry_run:
         print(f"Result folder: {outdir}\nThreads for training: {a.threads}\n")
@@ -244,10 +293,12 @@ def main():
 
     outdir.mkdir(parents=True, exist_ok=True)
     out = Tee()
-    allf = open(outdir / "all_output.txt", "a", encoding="utf-8")
+    allf = CleanFile(open(outdir / "all_output.txt", "a", encoding="utf-8"))
     out.files.append(allf)
     env = os.environ.copy()
     env.update({"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1"})
+    if sys.stdout.isatty():
+        env["DTC_LIVE"] = "1"                                   # the training scripts then draw their live progress line, as when run by hand
     status_path = outdir / "status.json"
     status = json.loads(status_path.read_text()) if status_path.exists() else {}
     t_all = time.time()
@@ -270,7 +321,7 @@ def main():
     try:
         for s in todo:
             logp = outdir / f"{s['n']:02d}_{s['key']}.txt"
-            lf = open(logp, "w", encoding="utf-8")
+            lf = CleanFile(open(logp, "w", encoding="utf-8"))
             out.files.append(lf)
             out.write(f"\n{'-' * 78}\nSTEP {s['n']}: {s['title']}      started {datetime.datetime.now():%H:%M:%S}\n{'-' * 78}\n")
             t0 = time.time()
@@ -305,6 +356,7 @@ def main():
         sb.stop()
 
     # summary and the small zip to send
+    all_steps = sorted(all_steps, key=lambda s: s["n"])
     lines = [f"run_chain summary   {datetime.datetime.now():%Y-%m-%d %H:%M}   folder {outdir.name}   total {hms(time.time() - t_all)} in this run", ""]
     for s in all_steps:
         r = status.get(s["key"])

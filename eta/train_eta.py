@@ -28,7 +28,7 @@ import pandas as pd
 RUN = {"threads": 0, "cool": 0.0}
 _T0 = time.time()
 _MARKS, _LAST = [], [_T0]
-_LIVE = {"on": sys.stderr.isatty(), "w": 0, "last": 0.0}      # the live status line is only drawn on a screen (stderr), never mixed into the normal output
+_LIVE = {"on": sys.stderr.isatty() or os.environ.get("DTC_LIVE") == "1", "w": 0, "last": 0.0}      # the live status line is only drawn on a screen (stderr), never mixed into the normal output; DTC_LIVE=1 is set by freeze/run_chain.py, which passes the output on to the screen and to a file
 
 
 _COLOR = {"out": False, "err": False}                                # colors are only used on a screen (never in a file) and can be switched off with --no-color or NO_COLOR

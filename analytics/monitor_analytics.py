@@ -374,14 +374,15 @@ def make_plots(out, rt, city, sp, min_h):
     fig.tight_layout(); fig.savefig(out / "plot_speed_by_hour.png", dpi=150); plt.close(fig)
     if len(city):
         fig, ax = plt.subplots(figsize=(8, 4.2))
-        for d, t in city.groupby("day"):
+        for i, (d, t) in enumerate(city.groupby("day")):                      # every day as a thin grey line
             t = t.sort_values("bin15"); x = (t["bin15"] * 0.25).to_numpy(float); y = t["ratio_median"].to_numpy(float)
             brk = np.where(np.diff(t["bin15"].to_numpy()) > 2)[0] + 1          # do not draw a line across a gap between two sessions
-            x, y = np.insert(x, brk, np.nan), np.insert(y, brk, np.nan)
-            ax.plot(x, y, marker=".", label=dayname(d)[:10])
-        ax.axhline(1.0, color="grey", lw=0.8); ax.set_xlabel("hour of day (IST)"); ax.set_ylabel("time / usual time"); ax.legend(fontsize=7); ax.set_title("City-wide slowness (1.0 = usual)")
+            ax.plot(np.insert(x, brk, np.nan), np.insert(y, brk, np.nan), color="grey", lw=0.7, alpha=0.45, label=f"each day ({city['day'].nunique()} days)" if i == 0 else None)
+        med = city.groupby("bin15")["ratio_median"].agg(["median", "count"]); med = med[med["count"] >= 3]    # median of the days, only where 3+ days have data
+        ax.plot(med.index.to_numpy(float) * 0.25, med["median"].to_numpy(float), color="tab:blue", lw=2.2, marker="o", ms=3, label="median of the days (3+ days)")
+        ax.axhline(1.0, color="black", lw=0.8)
+        ax.set_xlabel("hour of day (IST)"); ax.set_ylabel("time / usual time"); ax.legend(fontsize=8, loc="upper left"); ax.set_title("City-wide slowness (1.0 = usual)")
         fig.tight_layout(); fig.savefig(out / "plot_city_slowness.png", dpi=150); plt.close(fig)
-    print(f"charts saved in {out}/ (plot_*.png)")
 
 
 # ============================ selftest ============================

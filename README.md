@@ -1,12 +1,12 @@
-# DTC Delhi: live bus explorer, data collector, arrival detection, AI ETA and route analytics [Work in Progress]
+# DTC Delhi: live bus explorer, data collector, arrival detection, AI ETA, route analytics and web dashboard [Work in Progress]
 
-Terminal tools for **Delhi buses (DTC and DIMTS cluster)**, built on open **GTFS static** and **GTFS-Realtime** data from the Delhi **Open Transit Data (OTD)** portal and the **Delhi Transport Stack**.
-The goal of the project is AI/ML on top of this data: ETA prediction (with a range), monitoring (bunching, irregular headways, slow sections) and route analytics, with an interactive dashboard at the end. This project is also a submission as my third semester dissertation project for my current degree at NFSU, Gandhinagar.
+Terminal tools and a web dashboard for **Delhi buses (DTC and DIMTS cluster)**, built on open **GTFS static** and **GTFS-Realtime** data from the Delhi **Open Transit Data (OTD)** portal and the **Delhi Transport Stack**.
+The goal of the project is AI/ML on top of this data: ETA prediction (with a range), monitoring (bunching, irregular headways, slow sections) and route analytics, with an interactive web dashboard on top. This project is also a submission as my third semester dissertation project for my current degree at NFSU, Gandhinagar.
 
 ### Here's a quick demo of the main tracker:
 [![asciicast](https://asciinema.org/a/0wKSX0izydEBacLp.svg)](https://asciinema.org/a/0wKSX0izydEBacLp)
 
-> Status: work in progress. The explorer, the collector, arrival detection, the ETA models and the monitoring script work. The dashboard is the next step (see [Roadmap](#roadmap)).
+> Status: work in progress. The explorer, the collector, arrival detection, the ETA models, the monitoring script and the web dashboard (version 1) work. All results in this README come from the data freeze of **20 December 2026**: 31 collection days (20 Oct to 20 Dec 2026) and 8.7 million stop arrivals. What is still open is in the [Roadmap](#roadmap).
 > This is an academic project (M.Tech, AI and Data Science, public transport monitoring and ETA prediction). It is **not** an official Delhi Government, DTC or DIMTS product.
 
 ## Contents
@@ -19,12 +19,15 @@ The goal of the project is AI/ML on top of this data: ETA prediction (with a ran
 - [Tool 4: Feed comparison (`compare_feeds.py`)](#tool-4-feed-comparison-compare_feedspy)
 - [Tool 5: ETA prediction (folder `eta/`)](#tool-5-eta-prediction-folder-eta)
 - [Tool 6: Monitoring and analytics (`monitor_analytics.py`)](#tool-6-monitoring-and-analytics-monitor_analyticspy)
+- [Tool 7: Web dashboard (folder `dashboard/`)](#tool-7-web-dashboard-folder-dashboard)
+- [Tool 8: Data freeze runner and parked-bus study (`freeze/`, `analysis/`)](#tool-8-data-freeze-runner-and-parked-bus-study-freeze-analysis)
 - [How the tools fit together](#how-the-tools-fit-together)
 - [Two feeds: which one is used when](#two-feeds-which-one-is-used-when)
 - [What we learned about the Delhi feeds](#what-we-learned-about-the-delhi-feeds)
 - [Troubleshooting](#troubleshooting)
 - [Security and data notes](#security-and-data-notes)
 - [Roadmap](#roadmap)
+- [Contributing](#contributing)
 
 ## What is in this repo
 
@@ -38,7 +41,11 @@ The goal of the project is AI/ML on top of this data: ETA prediction (with a ran
 | `eta/train_eta.py`, `eta/train_eta_v2.py` | Train the ETA models (v2 is the one the explorer uses: recent buses as inputs and a 10-90% range) | You want to (re)train the AI ETA |
 | `eta/eta_eval.py` | Tests simple ETA rules (typical time, speeds) on the arrival data | You want the baselines to compare with |
 | `eta/live_eta.py`, `eta/replay_eta.py` | The live AI ETA engine used by the explorer, and a test that replays a saved day through it | Used by the explorer; the replay is a check |
+| `eta/timetable_baseline.py` | Uses the official GTFS timetable as an ETA and compares it with the AI ETA on the same cases | You want to know if the AI beats the timetable |
 | `analytics/monitor_analytics.py` | Headways, bunching, slow windows, stalls, route reliability, speed by hour, hotspots | You want to monitor the service and see the network |
+| `dashboard/` | Web dashboard (FastAPI server and one HTML page): bus map, stop board, journey planner, live analytics monitor and a collector page | You want the live buses in a browser |
+| `freeze/run_chain.py` | Runs the whole chain (arrivals, tables, models, tests) in one go and saves every output as text. Works on Windows, Mac and Linux | New days were collected and all the numbers must be made again |
+| `analysis/parked_buses.py` | Read-only study of buses that stand still (parked, on a break) in the saved data | You want to know what standing buses look like in the data |
 | `tools/speed_probe.py` and others | Small one-off checks (is the feed speed a real speed? route_id structure) | You want to check the feed |
 
 ## Quick start
@@ -70,7 +77,7 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Packages used: `gtfs-realtime-bindings`, `requests`, `pandas`, `numpy`, `python-dotenv` (reads the `.env` file), `lightgbm` and `scikit-learn` (ETA models), `matplotlib` (charts, only for `--plots`), and `windows-curses` (Windows only). On a Mac, LightGBM may need `brew install libomp` once.
+Packages used: `gtfs-realtime-bindings`, `requests`, `pandas`, `numpy`, `python-dotenv` (reads the `.env` file), `lightgbm` and `scikit-learn` (ETA models), `matplotlib` (charts, only for `--plots`), `fastapi` and `uvicorn` (the web dashboard), and `windows-curses` (Windows only). On a Mac, LightGBM may need `brew install libomp` once.
 
 ### 3. Get your API keys
 
@@ -113,7 +120,7 @@ You can paste only one key. The tool then runs with that feed and has no fallbac
 
 ```
 DTC_Delhi/
-├── README.md, LICENSE, pyproject.toml, requirements.txt, .env.example
+├── README.md, CONTRIBUTING.md, LICENSE, pyproject.toml, requirements.txt, .env.example
 ├── explorer/
 │   └── delhi_bus_tui.py        tool 1: live explorer (history ETA and AI ETA)
 ├── collector/
@@ -123,11 +130,25 @@ DTC_Delhi/
 │   ├── build_eta_table.py      typical stop-to-stop times (history ETA)
 │   ├── eta_eval.py             simple ETA rules compared on the arrival table
 │   ├── train_eta.py            ETA model v1
-│   ├── train_eta_v2.py         ETA model v2 (recent buses, ranges)
-│   ├── live_eta.py             AI ETA engine used live by the explorer
+│   ├── train_eta_v2.py         ETA model v2 (recent buses, ranges; --mode cv = leave-one-day-out)
+│   ├── timetable_baseline.py   the official timetable used as an ETA, compared with the AI
+│   ├── live_eta.py             AI ETA engine used live by the explorer and the dashboard
 │   └── replay_eta.py           test: replays a saved day through live_eta.py
 ├── analytics/
-│   └── monitor_analytics.py    route monitoring and analytics
+│   └── monitor_analytics.py    tool 6: route monitoring and analytics
+├── dashboard/                  tool 7: web dashboard (see dashboard/README.md)
+│   ├── run.py, app.py          start script and FastAPI server
+│   ├── core.py, planner.py     engine (stop board, ETAs) and journey planner
+│   ├── monitor.py              live monitor (hotspots, slow routes, bunched and halted buses)
+│   ├── collect.py              collector page (saves the dashboard's own downloads)
+│   ├── build_headways.py       makes data/headways.csv.gz
+│   ├── build_speed_by_hour.py  makes data/speed_by_hour.csv
+│   ├── test_*.py               tests (run in demo mode, no keys needed)
+│   └── web/                    index.html (main page) and collector.html
+├── freeze/
+│   └── run_chain.py            tool 8: runs the whole chain and saves every output
+├── analysis/
+│   └── parked_buses.py         tool 8: study of buses that stand still
 ├── tools/                      one-off checks
 │   ├── compare_feeds.py        tool 4: feed comparison
 │   ├── speed_probe.py          is the feed's speed field a real speed?
@@ -137,12 +158,18 @@ DTC_Delhi/
 ├── samples/                    small files kept in git: a feed download and the feed comparison report
 ├── gtfs/                       you add this (static GTFS files), not in git
 ├── models/                     saved ETA models, not in git
-└── data/                       created by the tools, not in git
+└── data/                       created by the tools, not in git (except the static GTFS zip)
     ├── clean/                  one file per day: cleaned GPS pings
     ├── health/                 one file per day: one line per poll
     ├── raw/                    optional: untouched downloads (--save-raw)
     ├── arrivals/               output of build_arrivals.py
-    └── analytics/              output of monitor_analytics.py
+    ├── analytics/              output of monitor_analytics.py
+    ├── eta_table.csv.gz        output of build_eta_table.py (also eta_table_info.json)
+    ├── headways.csv.gz         usual gap between buses (dashboard/build_headways.py)
+    ├── speed_by_hour.csv       usual speed by hour (dashboard/build_speed_by_hour.py)
+    ├── live_monitor/           one file per day, written by the dashboard's live monitor
+    ├── analysis/parked/        output of parked_buses.py
+    └── freeze_<date>/          output of run_chain.py (text files and outputs.zip)
 ```
 
 ### 7. Run something
@@ -154,6 +181,7 @@ uv run collector/otd_collector.py run --demo          # try the collector with f
 uv run collector/otd_collector.py run                 # real collection
 uv run eta/build_arrivals.py selftest           # check the arrival method on simulated buses
 uv run tools/compare_feeds.py                     # compare the two live feeds
+uv run python dashboard/run.py --demo              # web dashboard with fake buses: open http://127.0.0.1:8000/
 ```
 
 Always run the commands **from the project folder** (the one with `pyproject.toml`). The tools look for `data/`, `gtfs/` and `models/` there.
@@ -161,14 +189,18 @@ Always run the commands **from the project folder** (the one with `pyproject.tom
 After you have collected some days, the usual order is:
 
 ```bash
-uv run eta/build_arrivals.py run                # 1. stop passing times      -> data/arrivals/
-uv run eta/build_eta_table.py build             # 2. typical times (history ETA) -> data/eta_table.csv.gz
-uv run eta/train_eta_v2.py                      # 3. AI ETA models           -> models/
-uv run eta/eta_eval.py                          #    (optional) simple baselines
-uv run analytics/monitor_analytics.py run       #    monitoring and analytics -> data/analytics/
-uv run explorer/delhi_bus_tui.py                # 4. explorer with history ETA and AI ETA
+uv run eta/build_arrivals.py run                  # 1. stop passing times        -> data/arrivals/
+uv run eta/build_eta_table.py build               # 2. typical times (history ETA) -> data/eta_table.csv.gz
+uv run analytics/monitor_analytics.py run         # 3. monitoring and analytics  -> data/analytics/
+uv run python dashboard/build_headways.py         # 4. usual gap between buses   -> data/headways.csv.gz
+uv run python dashboard/build_speed_by_hour.py    # 5. usual speed by hour       -> data/speed_by_hour.csv
+uv run eta/train_eta_v2.py                        # 6. AI ETA models             -> models/
+uv run eta/timetable_baseline.py                  #    (optional) AI against the official timetable
+uv run eta/eta_eval.py                            #    (optional) simple baselines
+uv run explorer/delhi_bus_tui.py                  # 7. explorer with history ETA and AI ETA
+uv run python dashboard/run.py                    #    or the web dashboard
 ```
-`uv run python freeze/run_chain.py` runs this whole chain in one go (Windows, Mac or Linux), shows every output on the screen and saves it in `data/freeze_<date>/` (see the top of that file for its options).
+`uv run python freeze/run_chain.py` runs steps 1 to 6 and the optional ones in one go (Windows, Mac or Linux), shows every output on the screen and saves it in `data/freeze_<date>/` (see [Tool 8](#tool-8-data-freeze-runner-and-parked-bus-study-freeze-analysis)).
 
 Do the same again (with `build_arrivals.py run --force`) after you replace the static GTFS files, because the arrivals, the table and the models depend on them.
 
@@ -252,7 +284,7 @@ uv run explorer/delhi_bus_tui.py --refresh 15             # seconds between feed
 - **Route line.** The explorer follows the real road line from `shapes.txt` (the same line the AI engine uses). The route drawn with key `r` bends with the road, and distances and progress are measured along the road. The first start after this change rebuilds the cache once (about 10 s to a few minutes). If a route has no usable shape, that route falls back to straight lines between its stops; the other routes are not affected. `--no-shapes` brings back straight lines for everything.
 - **Empty feed answers.** The server sometimes sends an empty file. The app then keeps the last good data and shows a warning, instead of clearing the map.
 
-All ETAs will differ from the One Delhi app, which uses its own method. See [Tool 5](#tool-5-eta-prediction-folder-eta) for how good each ETA was on the test days.
+All ETAs will differ from the One Delhi app, which uses its own method. See [Tool 5](#tool-5-eta-prediction-folder-eta) for how good each ETA was on the test days. The same screens (map, stop board, feed check) are also in the browser: see [Tool 7](#tool-7-web-dashboard-folder-dashboard).
 
 ---
 
@@ -301,6 +333,7 @@ Rule: **drop only what is unusable, flag what is suspicious.**
 | `gps_jump` | the bus seems to move faster than 100 km/h since its last ping | **yes, flagged** |
 
 The limits are at the top of the script (`MAX_AGE_S`, `JUMP_KMH`, `BBOX`).
+**Collection box.** Until 13 Dec 2026 the collector kept only pings inside 28.2-29.1 N, 76.6-77.7 E. From 13 Dec the box is 27.90-29.90 N, 76.30-77.90 E (Delhi-NCR plus the inter-state routes such as Panipat, Karnal, Rohtak and Meerut). Days collected before 13 Dec therefore miss the far-out pings of those routes.
 
 <details>
 <summary>Columns in <code>data/clean/*.csv.gz</code></summary>
@@ -417,6 +450,15 @@ Stop the collector (or wait for a poll to finish) before running this, so the da
 
 The report shows the share of pings near their route line (and the distance breakdown), routes with the lowest match, how many spikes were removed, runs moving against their route label, arrival quality, coverage, a stop-to-stop speed check, and how the reported speed compares with the speed around the stop. Use `show --vehicle ...` to follow one bus and compare an arrival time with what you know.
 
+### Results on our 31 days (20 Oct to 20 Dec 2026)
+
+- **Data:** 51.7 million saved pings (35,082 flagged as GPS jumps, 0.07%), 1,002,530 runs and 8,719,811 stop arrivals. 596,625 runs (60%) are usable, 42,576 (4.2%) move against the direction of their route_id and 363,329 (36%) are too short.
+- **Match with the route line:** on each day 78-86% of the pings (84% on average) are within 100 m of the line of their route_id.
+- **Arrival quality:** `good` 69%, `ok` 27%, `coarse` 4%. Median gap between the two pings around a stop: 33 s.
+- **Coverage:** on each day 76-96% (about 90% on average) of the stops that buses drove past got an arrival time.
+- **Stop-to-stop speed check:** only 0.2-0.4% of the stop-to-stop times on a day mean a speed over 60 km/h (`473UP` and `473DOWN` are on top on most days).
+- **Hours:** the collector ran for a few hours on each day, and the hours differ from day to day. 10 of the 31 days are weekend days.
+
 ### Limits to remember
 
 - Only the longest trip pattern of each route_id is used.
@@ -447,36 +489,51 @@ The question: *at a given moment, how many seconds until this bus reaches each o
 | Step | Command | Result |
 |---|---|---|
 | 1. typical times | `uv run eta/build_eta_table.py build` (`check` and `selftest` also work) | `data/eta_table.csv.gz`: the typical (median) time between two neighbouring stops of a `route_id`. This is the **history ETA** |
-| 2. simple rules | `uv run eta/eta_eval.py` | typical route time, one typical speed, calculated speed, feed number: how good is each |
-| 3. model v1 | `uv run eta/train_eta.py` | first LightGBM model, with a test without the feed number |
-| 4. model v2 | `uv run eta/train_eta_v2.py` | the model used by the explorer: recent buses as inputs, a 10-90% range, saved in `models/` |
-| 5. replay test | `uv run eta/replay_eta.py --clean data/clean/2026-11-09.csv.gz` | runs a saved day through `live_eta.py` and compares its numbers with the training script |
+| 2. simple rules | `uv run eta/eta_eval.py` | typical route time, one typical speed, calculated speed, feed number: how good is each. It needs a lot of memory (it stopped with a memory error on a PC with 8 GB RAM) |
+| 3. model v1 | `uv run eta/train_eta.py` | the first LightGBM model (kept for comparison) |
+| 4. model v2 | `uv run eta/train_eta_v2.py` | the model used by the explorer and the dashboard: recent buses as inputs, a 10-90% range, saved in `models/` |
+| 5. leave-one-day-out | `uv run eta/train_eta_v2.py --mode cv` | trains on all the other days and tests on each day in turn (slow: 1 h 42 min on our data) |
+| 6. timetable | `uv run eta/timetable_baseline.py` | the official GTFS timetable used as an ETA (route and time of day only), compared with the AI on the same cases |
+| 7. replay test | `uv run eta/replay_eta.py --clean data/clean/2026-12-16.csv.gz` | runs a saved day through `live_eta.py` and compares its numbers with the training script |
 
-Useful options for training: `--threads 5` (fewer CPU threads: slower but cooler, good for a laptop), `--cool 30` (seconds to rest after each model), `--no-color`, `--date`, `--max-train`, `--backend lightgbm|sklearn`. Without LightGBM, scikit-learn is used.
+Useful options of the training and test scripts: `--threads 5` (fewer CPU threads: slower but cooler, good for a laptop), `--cool 30` (seconds to rest after each model) and `--no-color`. `train_eta_v2.py` also has `--max-train` (fewer training cases, less memory) and `--backend lightgbm|sklearn`.
 
-**How the test is made.** The days are ordered in time. The first part trains, the next part validates, and the **last part is the test** (the model never sees it). Errors are in seconds: guess minus real time.
+**How the test is made.** The days are ordered in time. The first part trains (60%), the next part validates (20%), and the **last part is the test** (20%, the model never sees it). Errors are in seconds: guess minus real time. On our 31 days there are 26,368,037 cases and the test part starts after 14 Dec 18:30 IST (5,273,687 test cases).
 
-**Results on the 14 collected days** (test after 20 Nov 10:11 IST, 2,334,391 cases, next 1-6 stops):
+**Results on the 31 collected days** (test cases: next 1-6 stops):
 
 | Method | mean error | typical (median) error | within 1 min | within 2 min |
 |---|---|---|---|---|
-| **AI model v2** | **80 s** | **40 s** | **63%** | **82%** |
-| AI v2 without the feed speed number | 81 s | 40 s | 62% | 82% |
-| AI v2 without the recent-buses inputs | 84 s | 42 s | 61% | 81% |
-| History (typical stop-to-stop times) | 97 s | 45 s | 59% | 78% |
-| History x time of day | 98 s | 46 s | 58% | 77% |
-| Route typical speed | 121 s | 71 s | 45% | 67% |
-| Calculated speed | 206 s | 99 s | 37% | 55% |
-| Feed number as speed | 262 s | 157 s | 26% | 42% |
+| **AI model v2** | **85 s** | **40 s** | **62%** | **80%** |
+| AI v2 without the feed speed number | 86 s | 41 s | 62% | 80% |
+| AI v2 without the recent-buses inputs | 87 s | 42 s | 61% | 80% |
+| AI model v1 (first model, separate run) | 85 s | 42 s | 61% | 80% |
+| History x time of day | 103 s | 47 s | 57% | 77% |
+| History (typical stop-to-stop times) | 111 s | 49 s | 56% | 74% |
+| Route typical speed | 130 s | 75 s | 43% | 65% |
+| Calculated speed | 211 s | 103 s | 36% | 54% |
+| Feed number as speed | 273 s | 164 s | 25% | 41% |
 
-- The AI is about **18% better** than the best simple rule (history), and better on 98% of the 880 routes with enough test cases.
-- By how far ahead: AI 55 s (1 stop), 67 s (2 stops), 84 s (3-4 stops), 102 s (5-6 stops); history 70, 81, 102, 122 s.
-- Buses that stand still are hard (AI 160 s against history 219 s); moving buses: AI 61 s against 70 s.
-- The recent-buses inputs (`rc10`, `rr20`) help a little (84 s to 80 s). The feed speed number adds almost nothing (1 s), because the feed speed is not a real speed.
-- **Range:** the 10-90% range should hold the real time in about 80% of the cases. After calibration it holds in 79% (typical width 191 s: 80 s for the next stop, 272 s for 5-6 stops ahead).
-- More days of the same kind of data helps only a little. New information (for example the buses just ahead) is the next step, and a GRU/LSTM model is planned.
+- The AI v2 is **17% better** than the best simple rule (history x time of day, 103 s) and 23% better than plain history (111 s). It is better than the history ETA on all 862 routes that have test cases.
+- By how far ahead (1, 2, 3-4, 5-6 stops): AI 59, 73, 90, 105 s; history x time of day 76, 89, 108, 125 s.
+- Buses that stand still are hard (AI 167 s against 229 s for history x time of day); moving buses: AI 64 s against 73 s.
+- The recent-buses inputs (`rc10`, `rr20`) help a little (87 s to 85 s). The feed speed number adds almost nothing (1 s), because the feed speed is not a real speed.
+- **v1 and v2 have the same mean error (85 s).** The gain of v2 is a stronger baseline to compare with (history x time of day), the recent-buses inputs, the tests without single inputs, and calibrated ranges. Model v1 relies mostly (68%) on one input, the history ETA.
+- **Range:** the 10-90% range should hold the real time in about 80% of the cases. Before calibration it held in 76%; after calibration it holds in 79% (typical width 192 s). By 1, 2, 3-4, 5-6 stops ahead the range holds in 79, 79, 78, 78% of the cases and is 83, 138, 205, 275 s wide.
+- **Leave-one-day-out** (each day is tested with a model trained on all the other days; 26 days, the five partial days 20 Oct, 25 Nov, 2 Dec, 3 Dec and 15 Dec have too few cases to be tested alone): the AI is better on **all 26 days**, by 13-24%, on average **16%** (mean error AI 86 s, history x time of day 103 s, history 114 s, route typical speed 130 s). The hardest days were Sat 31 Oct (AI 136 s), Sat 19 Dec (120 s) and Fri 30 Oct (116 s). The history of each tested day is learned from the other days, which may include later days: this shows how well the model works on a new day, it is not a forecast of the future.
+- **Official timetable as an ETA** (96% of the test cases have a scheduled trip of that route within 45 minutes; every row uses the same cases):
 
-**Limits.** The data cover about 07:00-23:00 only, few weekend days and no early weekday mornings, so the results are for those hours. Arrival times themselves are uncertain by about half the gap between two pings. The static GTFS must be recent: buses with a `route_id` that is not in it cannot be used.
+| Method | mean error | typical error | within 1 min | within 2 min |
+|---|---|---|---|---|
+| AI model v2 | 84 s | 40 s | 62% | 81% |
+| History x time of day | 101 s | 46 s | 58% | 77% |
+| **Official timetable** | **142 s** | **77 s** | **43%** | **64%** |
+
+  The AI has a 41% lower mean error than the timetable and is closer to the real time in 70% of the cases. The timetable is weakest from 16h to 20h (201 s against 120 s for the AI). The timetable guess does not know where the bus really is in its trip, so this is a plain baseline and **not** a lateness measure.
+- **Simple rules with `eta_eval.py`** use another split (they learn on the first 60% of the time until 6 Dec and test on the rest), so do not compare their numbers directly with the table above. Typical route time 118 s, one typical speed 126 s, calculated speed 196 s, feed number 240 s mean error. Only 152 buses send feed numbers that look like real speeds (whole km/h divided by 3.6); even for them the calculated speed (170 s) is better than the feed number (213 s). So the feed number is not used.
+- **Replay check of the live engine** (`replay_eta.py`, Wed 16 Dec 07:17-09:40, after the training cutoff): the live engine and the training script agree. 0 of 1,174,831 pings get a different GPS-jump flag; the arrivals found offline and live agree in 99.95% of the cases (times within 0.15 s); 18 of 19 model inputs are identical on all common cases (only "stops ahead" differs on 2.7%); the AI gives the same error with the live inputs (65 s, range holds in 80%) as with the training inputs. The "recent buses" inputs need about 10 minutes after the start (and about 20 minutes to be fully warm). The engine handles 37,000 pings a second (one poll takes about 0.1 s). This check covers one morning of one day, replayed from saved files.
+
+**Limits.** Every day was collected for a few hours only (the hours differ from day to day, 06:00-23:00 in total) and 10 of the 31 days are weekend days, so the results are for the collected hours and errors of different days are not directly comparable. The static GTFS must be recent: buses with a `route_id` that is not in it cannot be used.
 
 ---
 
@@ -488,7 +545,7 @@ Works offline on `data/arrivals/` and answers: *is the service running well, and
 uv run analytics/monitor_analytics.py selftest                  # simulated service with known problems: are they found?
 uv run analytics/monitor_analytics.py run                       # all days in data/arrivals/
 uv run analytics/monitor_analytics.py run --date 2026-11-09     # one day
-uv run analytics/monitor_analytics.py run --plots               # also save PNG charts (needs matplotlib)
+uv run analytics/monitor_analytics.py run --plots               # also save PNG charts (extra waiting time per route, speed by hour, city-wide slowness; needs matplotlib)
 ```
 
 | Part | What it shows |
@@ -500,9 +557,94 @@ uv run analytics/monitor_analytics.py run --plots               # also save PNG 
 | Reliability, speed by hour, hotspots | buffer index per route, median speed by hour, slowest sections, congestion hotspots where several routes agree |
 | Busiest stops and fleet | passes per day and active buses per hour |
 
-Results are printed and saved as CSV files in `data/analytics/`. Example findings on the 14 days: the median speed of buses is about 22 km/h, on weekdays it falls from 24 km/h at 07h to 15.7 km/h at 18h; about half of the ranked routes have arrivals that look random (CV about 1) and none are clustered; congestion hotspots include NSIC to Kalkaji Mandir and Anand Parbat Industrial Area to Sarai Rohilla (about 5-6 km/h; the second may be a terminal queue).
+Results are printed and saved as CSV files in `data/analytics/`. Findings on our 31 days (20 Oct to 20 Dec 2026):
+
+- **Spacing.** 4.9 million headways on 1,986 route_ids. All routes together: median headway 11.2 min, 11.9% of the gaps are bunched and 16.4% are long gaps. Buses that arrive completely at random would give about 16% and 25%, so the service is a little better than random, but far from regular. Of the 1,083 ranked routes that have a regularity score (CV), 48 are regular (CV under 0.5), 436 somewhat regular (0.5-0.8), 599 random-like (0.8-1.2) and none clustered (over 1.2). Bunching is about the same in every hour of the day (10-13%).
+- **Speed.** Median stop-to-stop speed 22.1 km/h. On weekdays it falls from 25.0 km/h at 07h to 17.0 km/h at 18h and rises again to 27.6 km/h at 23h; on weekends it falls from 29.8 km/h at 06h to 18.9 km/h at 18-19h. At 18h a weekday stop-to-stop trip takes 1.10 times its all-day usual time.
+- **Slow windows.** The slowest window of one route was 4.6 times its usual time (211DOWN, 6 Nov, 11:30). The whole city was never more than 1.15 times slower than usual (highest 1.11 on 31 Oct at 17:45), so the whole city never gets much slower than usual at once.
+- **Long halts.** 21,642 halts (0.29% of the stop-to-stop trips), 6,447 of them at terminals. On the route they are mostly parked buses and driver breaks.
+- **Hotspots and busiest stops.** The slowest sections where several routes agree are NSIC to Kalkaji Mandir (4.9 km/h, 18 routes) and Dispensary Paharganj to New Delhi Railway Station Gate (4.9 km/h, 10 routes). The busiest stop is Police Station Najafgarh (380 bus passes a day, 97 route_ids).
 
 **Limits.** Trip IDs do not link to the timetable, so there is no "late against the timetable". Everything is measured between buses, or against the usual time of the same route. A missed arrival makes a headway look longer, so long gaps can be false alarms; bunching is the safer signal. Long halts are mostly parked buses and driver breaks.
+
+---
+
+## Tool 7: Web dashboard (folder `dashboard/`)
+
+The features of the terminal explorer in a browser, plus a journey planner and a live analytics monitor. It is a FastAPI server with one HTML page (Leaflet map). It reuses our own parts: the explorer for the static data and road shapes, `eta/live_eta.py` for the AI ETA, and the history table. Full details are in [`dashboard/README.md`](dashboard/README.md).
+
+```bash
+uv sync                                          # once (fastapi and uvicorn are in pyproject.toml)
+uv run python dashboard/build_headways.py        # once, and again when new days are collected
+uv run python dashboard/build_speed_by_hour.py   # once, and again when new days are collected
+uv run python dashboard/run.py --demo            # fake buses: open http://127.0.0.1:8000/  (API docs at /docs)
+uv run python dashboard/run.py                   # live: needs .env keys, gtfs/, data/eta_table.csv.gz (and models/ for the AI ETA)
+uv run python dashboard/test_core.py             # tests (also test_planner.py, test_monitor.py, test_collector.py); no keys needed
+```
+
+| Part | What it shows |
+|---|---|
+| **Buses** (opens first) | every bus of the feed on the map; type a route (for example `764UP`) to see its road line, stops and buses; click a bus for its panel (position, calculated speed, progress, next stops with ETA and range); find a bus by its vehicle number |
+| **Plan a trip** | journey search (walk, bus, transfers, walk) with a confidence label for each option; leave now or at a chosen time |
+| **Stop board** | the next buses at a stop with history ETA and AI ETA (with range) |
+| **Feed check** | how many ids match the static data, the buses that cannot be placed on a route, which fields the feed fills |
+| **Analytics Monitor** | live tiles and charts (buses running, traffic number, average speed against the usual speed of the hour), slow road stretches (hotspots), slow routes, **bunched buses** (buses closer than 25% of the usual gap, in 2 feed updates in a row) and **halted buses**; a bus that stays within 30 m for 5 minutes or more (parked, on a break) is left out of the bunching and long-gap lists and counted separately |
+| **Collector page** (`/collector`) | a switch (OFF at every start) that saves the dashboard's own downloads into `data/clean`, `health` and `raw`, with the same rules and files as `otd_collector.py`; no extra API requests; one collector at a time (lock file). |
+
+Rules kept everywhere: nothing is compared with the timetable (no "late by X min", because trip ids do not link to it) and the speed field of the feed is not used. The tests (77, 41, 85 and 37 checks) run on demo and simulated data.
+
+---
+
+## Tool 8: Data freeze runner and parked-bus study (`freeze/`, `analysis/`)
+
+### `freeze/run_chain.py`: make all the numbers again in one go
+
+When new days are collected, or the static GTFS changes, all result files must be made again in the right order. This script does it on Windows, Mac and Linux. Every line a step prints is shown on the screen **and** saved in a text file.
+
+```bash
+uv run python freeze/run_chain.py                          # steps 1-9
+uv run python freeze/run_chain.py --extras                 # also step 11 (simple rules) and 12 (model v1)
+uv run python freeze/run_chain.py --cv                     # also step 10 (leave-one-day-out, slow)
+uv run python freeze/run_chain.py --only 10                # only one step (or a list: --only 11,12)
+uv run python freeze/run_chain.py --from 6                 # carry on from step 6 after a stop or an error
+uv run python freeze/run_chain.py --dry-run                # only show what it would run
+uv run python freeze/run_chain.py --threads 3 --cool 30    # cooler and slower (good for a laptop)
+```
+
+| Step | Script | What it makes |
+|---|---|---|
+| 1 | `collector/otd_collector.py inspect` | summary of the collected days |
+| 2 | (copy) | backup of `models/`, the ETA table and `data/analytics/` as `*_before_<date>` |
+| 3 | `eta/build_arrivals.py run` | stop passing times (only new or changed days; `--force-arrivals` redoes all) |
+| 4 | `eta/build_eta_table.py build` | typical stop-to-stop times (history ETA) |
+| 5 | `analytics/monitor_analytics.py run` | monitoring and analytics tables |
+| 6, 7 | `dashboard/build_headways.py`, `dashboard/build_speed_by_hour.py` | usual gap between buses and usual speed by hour |
+| 8 | `eta/train_eta_v2.py` | the AI ETA models (the main result) |
+| 9 | `eta/timetable_baseline.py` | AI against the official timetable |
+| 10 | `eta/train_eta_v2.py --mode cv` | leave-one-day-out test (only with `--cv` or `--only 10`) |
+| 11, 12 | `eta/eta_eval.py`, `eta/train_eta.py` | simple rules and model v1 (only with `--extras` or `--only`) |
+
+Before it starts it checks Python, numpy and pandas, LightGBM (it stops if LightGBM is missing, unless you add `--allow-sklearn`), the data and GTFS files, and 3 GB of free disk space. It keeps the computer awake (best effort). A step that fails stops the chain (add `--keep-going` to go on). The results go to `data/freeze_<date>/`: one text file per step, `all_output.txt`, `summary.txt`, `status.json` and `outputs.zip` (all the text files, small). On our 31 days model v2 took about 20 minutes, model v1 17 minutes and the leave-one-day-out test 1 h 42 minutes.
+
+### `analysis/parked_buses.py`: do standing buses disappear from the feed?
+
+A read-only study of the saved days (it writes only into `data/analysis/parked/`). A bus "stands" when its pings stay within 30 m of the first ping of the run for 2 minutes or more (`--radius`, `--min-minutes`). The results below count the runs of 5 minutes or more.
+
+```bash
+uv run python analysis/parked_buses.py                    # all saved days
+uv run python analysis/parked_buses.py --days 3           # only the last 3 days
+uv run python analysis/parked_buses.py --route 543AUP     # also list every long standing of that route (short name or route_id)
+uv run python analysis/parked_buses.py --no-gtfs          # faster; skips the "metres from the route end" parts
+```
+
+Results on our 31 days (`summary.txt`, and the table of all standing runs in `episodes.csv.gz`):
+
+- 388,028 standing runs of 5 minutes or more (about 12,500 a day). After such a stand 91% of the buses move on within 10 minutes. Parked buses **keep sending pings** (median 33 s between pings; the 90th percentile went up from 61 s to 120 s when more days were added, the reason is not known), they do not vanish from the feed; only 1% of the runs have a silent hole of 10 minutes or more inside.
+- GPS wander while standing is small: a typical long stand wanders 14 m and 99% of them stay within 31 m. A 90 m circle finds only 5.5% more stands than the 30 m circle, so 30 m is enough.
+- 62% of the long stands are within 200 m of a route end, but about 21% are more than 1 km from any end.
+- The `route_id` does **not** reliably show the end of a trip: near a route end it is unchanged when the bus leaves in 66% of the cases. When it changes on leaving, 57% of the changes are UP to DOWN of the same line (for example `764UP` to `764DOWN`).
+- Buses queue at the ends: up to 23 buses of one `route_id` stood together within 1 km of the same route end (`628STL-GHD-IDOWN`, 18 Dec, 22:47). Five of the 12 biggest queues are from 9 Nov, the day after Diwali (a holiday effect is only a guess).
+- Because of this, the live bunching of the dashboard leaves out buses that stand within 30 m for 5 minutes or more.
 
 ---
 
@@ -520,13 +662,18 @@ OTD feed (fallback) ─────────┘          │
               ▼                         ▼                           ▼
  eta/build_eta_table.py        eta/train_eta_v2.py       analytics/monitor_analytics.py
  (history ETA table)           (AI ETA models, ranges)   (headways, bunching, hotspots)
-              │                         │
-              └──────────┬──────────────┘
-                         ▼
+              │                         │                           │
+              │                         ├─► eta/timetable_baseline.py (AI against the timetable)
+              │                         │                           ▼
+              │                         │          dashboard/build_headways.py, build_speed_by_hour.py
+              └──────────┬──────────────┘                           │
+                         ▼                                          ▼
  explorer/delhi_bus_tui.py  ◄── one live feed (+ fallback) + gtfs/ + eta/live_eta.py    (live data, history ETA and AI ETA)
+ dashboard/run.py           ◄── the same engine in a browser + headways + speed by hour (map, planner, live monitor)
  tools/compare_feeds.py     ◄── both feeds, one snapshot each                           (for comparing them)
 
- (next) dashboard
+ freeze/run_chain.py        runs the whole chain above and saves every output
+ analysis/parked_buses.py   reads data/clean and studies buses that stand still
 ```
 
 ## Two feeds: which one is used when
@@ -543,17 +690,19 @@ Only **one** feed is called per refresh or poll. After 2 problems in a row (erro
 
 ## What we learned about the Delhi feeds
 
-Observations from the author's own samples (October 2026). They may change over time, so check them on your data (the `i` screen of the explorer, `otd_collector.py inspect` and `compare_feeds.py` show these numbers).
+Observations from the author's own data (20 Oct to 20 Dec 2026, 31 collection days). They may change over time, so check them on your data (the `i` screen of the explorer, `otd_collector.py inspect` and `compare_feeds.py` show these numbers).
 
 - **Same buses, same fields.** In a side-by-side check both feeds had the same 3,573 buses (same ids) and the same vehicle fields. Neither has bearing, odometer, stop id, stop status, occupancy, congestion level or number plate, and neither has trip updates or alerts. The only field that differs in content is the **speed**: OTD always sends 0, Transport Stack sends values.
 - **Transport Stack is older.** Its file was about 19 s older and its pings about 11 s older than OTD's for the same bus (older for 94% of buses).
-- **Rhythm.** Buses report about every 30 s (median 32 s between saved pings, 90th percentile 57 s in a 30-minute Transport Stack session), and the feed file is renewed about every 30 s. About 40% of 15 s polls brought no new rows. Polling every 15-20 s catches almost every ping; 10 s brings nothing more.
-- **Reported speed is not a real speed.** In the Transport Stack feed the speed field is present on every row (zero on 6%), but it does not follow the movement: its rank correlation with the speed calculated from positions is about -0.5. In the ETA model, taking the number out costs only about 1 second, and used alone as an ETA speed it is the worst rule (262 s mean error). The collector still saves the raw value in `speed_rep` and `inspect` runs a speed check; `tools/speed_probe.py` looks at it closer. Use the calculated speed or the history ETA.
-- **`route_id` carries the direction.** The static data has 2,554 route ids, each one direction of one route variant (names like `102AUP`, `102ADOWN`; `direction_id` is 0 everywhere). `route_id` matches the static data 100% in both feeds.
+- **Rhythm.** Buses report about every 30 s (median 33 s between saved pings over all days, 90th percentile about 60 s), and the feed file is renewed about every 36 s. About 19% of our polls (21 s apart) brought no new rows. Polling every 15-20 s catches almost every ping; 10 s brings nothing more.
+- **Reported speed is not a real speed.** In the Transport Stack feed the speed field is present on every row, but it does not follow the movement: its rank correlation with the speed calculated from positions is about -0.6 on average over our days (-0.74 to -0.42). In the ETA model, taking the number out costs only about 1 second, and used alone as an ETA speed it is the worst rule (273 s mean error). Only 152 buses send numbers that look like real speeds. The collector still saves the raw value in `speed_rep` and `inspect` runs a speed check; `tools/speed_probe.py` looks at it closer. Use the calculated speed or the history ETA.
+- **`route_id` carries the direction.** The static data has 2,574 route ids with a usable stop list (in the static files of December), each one direction of one route variant (names like `102AUP`, `102ADOWN`; `direction_id` is 0 everywhere). `route_id` matches the static data 100% in both feeds. The label is not reliable at the end of a trip: see Tool 8.
 - **`trip_id` does not link to the timetable.** Transport Stack: every trip is `ADDED` and 0% of trip ids are in the static `trips.txt` (its ids look like `1529_07_05_9966`). OTD: 5-9% match (ids like `1529_7_5`), and it has both `SCHEDULED` and `ADDED` trips. `schedule_relationship` is not constant.
 - **Empty answers.** About 4% of OTD polls returned an empty file (a header only, HTTP 200).
-- **GPS quality is good.** About 0.03-0.05% of pings look like impossible jumps.
-- **Wrong direction labels.** About 1 run in 18 (OTD sample) moves against the direction in its route_id.
+- **GPS quality is good.** About 0.07% of the saved pings (35,082 of 51.7 million) look like impossible jumps.
+- **Wrong direction labels.** 4.2% of the runs (42,576 of 1,002,530) move against the direction of their route_id.
+- **Transport Stack is the better main feed.** In our collection the Transport Stack answered 16,561 polls and 99.5% of them were clean (median 5,076 vehicles in the file). The OTD fallback was used in 80 polls and only 22.5% were clean (HTTP 410, connection errors and a rejected key).
+- **Buses that stand still keep sending pings.** About 12,500 stands of 5 minutes or more a day, and after 91% of them the bus moves on within 10 minutes. They do not vanish from the feed (see [Tool 8](#tool-8-data-freeze-runner-and-parked-bus-study-freeze-analysis)).
 
 ## Troubleshooting
 
@@ -574,6 +723,11 @@ Observations from the author's own samples (October 2026). They may change over 
 | History ETA missing (speed ETA only) | `data/eta_table.csv.gz` was not found. Run `uv run eta/build_eta_table.py build` after `build_arrivals.py`. |
 | Many buses unresolved (`u` in the `i` screen) | The static GTFS is older than the feed. Download the newest static files, then run `build_arrivals.py run --force` and the rest of the chain again. |
 | Read error in `build_arrivals.py` | The collector was writing the file. Stop it and run again. |
+| `MemoryError` in `eta/eta_eval.py` | The script needs several GB of free memory (it failed on a PC with 8 GB RAM). Run it on a bigger machine, or skip it: the main results do not need it. |
+| `run_chain.py` stops at the start with a LightGBM message | LightGBM is not installed or does not load. Run `uv sync` (on a Mac `brew install libomp`), or add `--allow-sklearn` to use scikit-learn (slower and a little different). |
+| `ModuleNotFoundError: fastapi` when starting the dashboard | Run `uv sync` (or `uv add fastapi uvicorn`) once. |
+| Dashboard page opens but has no buses | Check the keys in `.env`, or try `uv run python dashboard/run.py --demo` to see if the page itself works. |
+| Collector page says another collector is saving | A lock file shows that `otd_collector.py` (or another dashboard) already writes to `data/`. Use only one collector at a time. |
 
 <!-- | `older collector` message at start | A file of today was written with an older column layout. Rename the old `data/` folder and start again. | -->
 
@@ -592,7 +746,18 @@ Observations from the author's own samples (October 2026). They may change over 
 - [x] Understand and validate the reported speed of the Transport Stack feed (it is not a real speed)
 - [x] ETA dataset from arrivals, and baselines (typical times, speeds)
 - [x] ETA models (LightGBM) with a 10-90% range, live in the explorer
+- [x] Test of the AI ETA against the official timetable and a leave-one-day-out test
+- [x] Replay test: the live ETA engine gives the same numbers as the training script
 - [x] Headway, bunching and route analytics (`monitor_analytics.py`)
+- [x] Web dashboard, version 1 (bus map, planner, stop board, feed check, live monitor, collector page)
+- [x] Data freeze runner (`freeze/run_chain.py`) and the parked-bus study
 - [ ] More data: weekday mornings, more weekend days
 - [ ] Better ETA inputs (buses just ahead) and a GRU/LSTM model
-- [ ] Interactive dashboard
+- [ ] Phone layout of the dashboard
+- [ ] Check the standing-bus rule of the dashboard on more live days
+
+---
+
+## Contributing
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for how to report a problem or send a change.

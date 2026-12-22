@@ -8,13 +8,14 @@ The features of the terminal explorer are moved here one by one. Monitoring and 
 | Engine | `core.py` | Uses the explorer (road shapes, history table, AI ETA, feed with fallback). Gives the stop board, the traffic number and the feed status as plain data, in the same JSON shapes as the hackathon API |
 | Planner | `planner.py` | Journey search (walk, bus, transfer, walk): up to 3 options, fewest minutes first |
 | Bus gaps | `build_headways.py` | Makes a small table `data/headways.csv.gz` (buses per hour per route) from our collected runs. Used for the wait when no live bus is known |
-| API | `app.py` | FastAPI wrapper: `/buses`, `/buses/search`, `/bus`, `/stops/in`, `/feed/check`, `/buses/unresolved`, `/routes`, `/route/detail`, `/live/stop`, `/stops`, `/stops/near`, `/route/pattern`, `/plan`, `/journeys`, `/monitor/live`, `/monitor/history`, `/live/status`, `/health`, docs at `/docs` |
-| Page | `web/index.html` | The hackathon page (same look), Leaflet map, tabs: Buses (opens first), Plan a trip, Stop board, Feed check, and the Analytics Monitor (button on the map) |
+| API | `app.py` | FastAPI wrapper: `/buses`, `/buses/search`, `/bus`, `/stops/in`, `/feed/check`, `/buses/unresolved`, `/routes`, `/route/detail`, `/live/stop`, `/stops`, `/stops/near`, `/route/pattern`, `/plan`, `/journeys`, `/monitor/live`, `/monitor/history`, `/history/summary`, `/history/routes`, `/history/route`, `/history/hotspots`, `/history/stops`, `/history/halts`, `/live/status`, `/health`, docs at `/docs` |
+| Page | `web/index.html` | The hackathon page (same look), Leaflet map, tabs: Buses (opens first), Plan a trip, Stop board, Feed check, History, and the Analytics Monitor (button on the map) |
 | Start | `run.py` | `--demo`, `--no-ai`, `--using-otd`, `--no-shapes`, `--gtfs`, `--models`, `--eta-table`, `--headways`, `--monitor-every`, `--refresh`, `--port` |
 | Live monitor | `monitor.py` | Saves one measurement of the whole feed every minute (`data/live_monitor/<date>.csv`) and finds slow road stretches (hotspots), slow routes, bunched buses, long gaps and halted buses; compares the speed now with the usual speed of the hour |
+| History | `history.py` | The History tab and the history card of a route. Only READS the tables of `analytics/monitor_analytics.py` in `data/analytics/` (the same numbers as the report). Writes nothing |
 | Usual speed | `build_speed_by_hour.py` | Makes `data/speed_by_hour.csv` (median speed per hour, weekday / weekend) from our collected days. Used for "now vs usual" |
 | Collector page | `collect.py`, `web/collector.html` | Saves the dashboard's own downloads into `data/clean`, `health`, `raw` with the same rules as the terminal collector (switch, OFF by default) |
-| Tests | `test_core.py`, `test_planner.py`, `test_monitor.py`, `test_collector.py` | 77, 41, 85 and 37 checks in demo mode |
+| Tests | `test_core.py`, `test_planner.py`, `test_monitor.py`, `test_collector.py`, `test_history.py` | 77, 41, 85, 37 and 60 checks (no keys, no network) |
 
 ## Buses tab (like the map, `r` key and bus panel of the terminal explorer)
 
@@ -45,6 +46,30 @@ Opens in the side pane. The button turns into "Close Analytics Monitor" and goes
 - **Halted buses:** in the same 30 m for 5 minutes or more, not at the start or end of the route (those are terminal queues and are counted separately).
 - The speed field of the feed is not used. Gaps are calculated from positions only. Nothing is compared with the timetable.
 - The dashboard only reads the live feed. Unless you turn the collector switch on (below), it writes only `data/live_monitor/` (about 100 KB per day) and never touches `data/clean`, `health` or `raw`. Demo mode writes to a temporary folder.
+
+## History tab (all collected days) and the history card of a route
+
+The Analytics Monitor is LIVE (the last minutes and hours). The **History** tab is the opposite: the numbers of **all collected days**, read from the tables that `analytics/monitor_analytics.py` saved in `data/analytics/`. They are the same numbers as in the report (Chapter 6), so the dashboard and the report always agree. Nothing is calculated again and nothing is written.
+
+Make or refresh the tables once (after new days are added):
+
+```
+uv run python analytics/monitor_analytics.py run
+```
+
+The page reads them again by itself when a file changes (no restart). Without the tables the tab only says so and shows this command. Other folder: set `DASH_ANALYTICS=/path/to/analytics`. Demo mode looks in `data_demo/analytics`, never in `data/`.
+
+- **Tiles:** days collected, bus gaps measured, % bunched, % long gaps (with the "random arrivals" benchmark of about 16% and 25%), long halts, slow road stretches.
+- **How regular is the spacing:** ranked routes (at least 30 different bus pairs) grouped by CV: regular, somewhat regular, random-like, clustered.
+- **Charts by hour** (hover for values, a table of the same numbers below): speed weekday / weekend, bunching and long gaps, and **which hours were collected** (so nobody reads a hole in the data as "no buses").
+- **Routes:** order by least regular, most bunching, most extra waiting time, most regular, least predictable or shortest gap; search by route name; "open route" goes to the Buses tab.
+- **Slow road stretches:** stop pairs that are slow on 3 or more routes. The worst 10 are on the map in purple; click a row to zoom.
+- **Busiest stops:** click a stop to open its stop board.
+- **Long halts and slow windows:** counts by length, and the routes with most of them.
+
+**History card of a route.** Open a route in the Buses tab (type it, or click "open route" anywhere): at the top is a card with its usual gap, % bunched, % long gaps, extra waiting time, median speed and buffer index, a one-line verdict (for example "clustered, the most bunched of all", with the number of ranked routes), and a fold-out with its slow windows, long halts and its 3 slowest stretches (click one to see it on the map). A route with fewer than 30 bus pairs is not ranked; the card says so. A route that was never seen in the collected days says that, without an error. The card is loaded once per route and kept for 10 minutes.
+
+Limits (also stated on the page): nothing is compared with the timetable; only the collected hours are covered; gaps longer than 45 minutes are dropped by `monitor_analytics.py`, so routes with rare buses are under-counted; per-route speed by hour is not in the tables, so the card shows one median speed.
 
 ## Collector page (`/collector`, link "Collector" in the header)
 

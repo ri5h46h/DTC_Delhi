@@ -22,10 +22,11 @@ sys.path.insert(0, str(ROOT))
 from fastapi import FastAPI, HTTPException, Query  # noqa: E402
 from fastapi.responses import FileResponse  # noqa: E402
 
+from dashboard import history as hist  # noqa: E402
 from dashboard.core import BadRequest, Dash, NotFound  # noqa: E402
 
 AREA = (26.5, 31.2, 75.5, 78.6)       # lat min, lat max, lon min, lon max (wider than Delhi on purpose: inter-state routes)
-state = {"dash": None}
+state = {"dash": None, "history": None}
 
 
 def _flag(name):
@@ -43,6 +44,9 @@ async def lifespan(app):
         eta_table=os.getenv("DASH_ETA_TABLE") or None, headways=os.getenv("DASH_HEADWAYS") or None,
         monitor_every=float(os.getenv("DASH_MONITOR_EVERY") or 60), monitor_dir=os.getenv("DASH_MONITOR_DIR") or None)
     state["dash"].start()
+    # the History tab only reads the tables of analytics/monitor_analytics.py; in demo mode it looks in data_demo/ (never in the real data/)
+    folder = os.getenv("DASH_ANALYTICS") or (ROOT / ("data_demo" if state["dash"].demo else "data") / "analytics")
+    state["history"] = hist.History(folder)
     yield
     state["dash"].stop()
 
@@ -206,6 +210,53 @@ def monitor_live():
 @app.get("/monitor/history", summary="Live monitoring history: one row per minute (city pulse), up to 24 hours")
 def monitor_history(minutes: int = Query(180, ge=5, le=1440)):
     return _ask(dash().monitor_history, minutes)
+
+
+def history():
+    return state["history"]
+
+
+@app.get("/history/summary", summary="History tab: numbers and charts of all collected days (from data/analytics/)",
+         description="Reads the tables made by analytics/monitor_analytics.py (the same numbers as the report). Nothing is calculated from raw data. "
+                     "`available` is false when data/analytics/ has no tables yet; `command` then says how to make them.")
+def history_summary():
+    return _ask(history().summary)
+
+
+@app.get("/history/routes", summary="History tab: routes ranked by spacing, bunching, extra waiting time or predictability",
+         description="Only routes with at least 30 different bus pairs are ranked (buffer index: at least 10 stop pairs). `q` matches the route name or ID.")
+def history_routes(sort: str = Query("cv", description="cv, bunched, regular, wait, headway or buffer"), q: str = Query(""), limit: int = Query(10, ge=1, le=200)):
+    try:
+        st = dash().static
+        return history().routes(sort, q, limit, label=hist.label_fn(dash()), known=(lambda r: r in st.routes) if st is not None else None)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/history/route", summary="One route's history card: spacing, bunching, reliability, slow windows, long halts, slowest sections",
+         description="Used by the card in the Buses tab. `found` is false when the route ID was not seen in the collected days.")
+def history_route(route_id: str = Query(..., min_length=1)):
+    rid = route_id.strip()
+    if dash().static is not None and rid not in dash().static.routes:        # a name such as '764 up' is accepted too
+        hit = dash()._routes_matching(rid)
+        if hit:
+            rid = hit[0]
+    return _ask(history().route, rid, hist.label_fn(dash()), hist.route_line_fn(dash()))
+
+
+@app.get("/history/hotspots", summary="History tab: stop pairs that are slow on 3 or more routes (all collected days)")
+def history_hotspots(limit: int = Query(10, ge=1, le=100)):
+    return _ask(history().hotspots, limit, hist.pair_line_fn(dash()))
+
+
+@app.get("/history/stops", summary="History tab: busiest stops (passes per day in the collected hours)")
+def history_stops(limit: int = Query(10, ge=1, le=100)):
+    return _ask(history().stops, limit, hist.stop_fn(dash()))
+
+
+@app.get("/history/halts", summary="History tab: long halts by kind and length, routes with most halts and slow windows")
+def history_halts():
+    return _ask(history().halts, hist.label_fn(dash()))
 
 
 @app.get("/buses/search", summary="Find a bus by its number plate (whole plate or last digits)")

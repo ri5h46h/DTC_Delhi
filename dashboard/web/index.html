@@ -326,6 +326,28 @@
     aside { border-right: 0; border-top: 1px solid var(--line); }
     header h1 span { display: none; }
   }
+
+  /* History tab (all collected days) and the history card of a route */
+  .histtag { font-size: 11px; font-weight: 650; letter-spacing: .04em; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; white-space: nowrap; }
+  .hx-sub { font-size: 12.5px; color: var(--muted); margin: 0 0 10px; }
+  .tile.sm { padding: 6px 9px 7px; }
+  .tile.sm .v { font-size: 19px; }
+  .tile.sm .s { font-size: 11.5px; line-height: 1.3; }
+  #hxsort { width: 100%; padding: 7px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); font: inherit; color: var(--ink); }
+  #hxsort:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
+  .hbars { margin-top: 6px; }
+  .hbar { display: grid; grid-template-columns: minmax(110px, 1.3fr) 1fr 74px; gap: 8px; align-items: center; font-size: 12.5px; padding: 2px 0; }
+  .hbar .tr { display: block; height: 9px; background: var(--surface); border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+  .hbar .tr i { display: block; height: 100%; background: var(--c-green); }
+  .hbar .n { text-align: right; color: var(--muted); }
+  .mrow.hsel { background: var(--hover); box-shadow: inset 3px 0 0 var(--c-hot); }
+  pre.cmd { background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 7px 9px; font-size: 12px; overflow-x: auto; margin: 4px 0; }
+  .hcard { margin: 10px 0 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); padding: 9px 10px 8px; }
+  .hcard .ht { font-weight: 650; font-size: 13.5px; display: flex; align-items: center; flex-wrap: wrap; }
+  .hcard .hs { font-size: 12px; color: var(--muted); }
+  .hcard .verdict { font-size: 13px; margin: 4px 0 8px; }
+  .hcard details.all { margin-top: 8px; }
+  .hx-line { padding: 1px 0 1px 8px; color: var(--muted); font-size: 12.5px; }
 </style>
 </head>
 <body>
@@ -342,6 +364,7 @@
       <button id="tab-plan">Plan a trip</button>
       <button id="tab-board">Stop board</button>
       <button id="tab-feed">Feed check</button>
+      <button id="tab-history">History</button>
     </div>
 
     <section id="pane-buses" class="pane active">
@@ -386,6 +409,10 @@
 
     <section id="pane-feed" class="pane">
       <div id="fview"></div>
+    </section>
+
+    <section id="pane-history" class="pane">
+      <div id="hview"></div>
     </section>
 
     <section id="pane-board" class="pane">
@@ -1033,6 +1060,7 @@ async function refreshBuses() {
 
   // ---- map
   drawLayer.clearLayers();
+  if (!rd || rd.route_id !== histLayerRoute) { histLayer.clearLayers(); histLayerRoute = null; }     // a stretch drawn from the history card stays only while its route is open
   const bounds = [];
   if (rd) {
     allMgr.clear();
@@ -1092,7 +1120,8 @@ function busRow(b) {
 function routePanel(rd) {
   const out = [h("div", { class: "rt-head" }, h("span", { class: "t" }, `Route ${rd.route}`),
     h("span", { class: "hint", style: "margin:0" }, `${rd.n_buses} bus${rd.n_buses === 1 ? "" : "es"} now`),
-    h("button", { class: "xbtn", onclick: clearRoute }, "✕ All buses"))];
+    h("button", { class: "xbtn", onclick: clearRoute }, "✕ All buses")),
+    histCard(rd.route_id)];
   if (!rd.live) out.push(h("div", { class: "msg" }, "Live data is not running."));
   if (!rd.n_buses && rd.live) out.push(h("div", { class: "msg" }, "No live bus on this route right now."));
   const groups = new Map();
@@ -1480,9 +1509,296 @@ map.on("zoomend", () => { if (monCache && $("#pane-monitor").classList.contains(
 let monResize = 0;
 window.addEventListener("resize", () => { clearTimeout(monResize); monResize = setTimeout(() => { if (monCache && $("#pane-monitor").classList.contains("active")) $("#mview").replaceChildren(...monitorPanel(monCache.live, monCache.hist)); }, 200); });
 
+// ---------------------------------------------------------------- history tab (all collected days, from data/analytics/) and the history card of one route
+// The numbers are the tables of analytics/monitor_analytics.py, the same as in the report. Nothing here is live and nothing is compared with the timetable.
+const histLayer = L.layerGroup().addTo(map);
+let hxCache = null, hxSeq = 0, hxRSeq = 0, hxSort = "cv", hxQuery = "", hxLimit = 10, hxSel = null, hxRows = [], hxFit = true, histLayerRoute = null, hxQTimer = 0;
+const HX_SORTS = [["cv", "Least regular spacing (highest CV)"], ["bunched", "Most bunching"], ["wait", "Most extra waiting time"], ["regular", "Most regular spacing (lowest CV)"],
+  ["buffer", "Least predictable (buffer index)"], ["headway", "Shortest gap between buses"]];
+const HX_BANDS = { "regular": "regular (CV under 0.5)", "somewhat regular": "somewhat regular (0.5 to 0.8)", "random-like": "random-like (0.8 to 1.2)", "clustered": "clustered (over 1.2)" };
+const fmtDay = (iso) => (iso ? new Date(iso + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "");
+const hxRange = (d) => (d && d.n ? `${d.n} day${d.n === 1 ? "" : "s"} · ${fmtDay(d.first)} to ${fmtDay(d.last)}` : "");
+const hxNum = (v, unit, digits) => (v === null || v === undefined ? "–" : Number(v).toLocaleString("en-GB", { maximumFractionDigits: digits ?? 1 }) + (unit || ""));
+function hxTile(k, v, s, tip) { const t = monTile(k, v, s, tip); t.classList.add("sm"); return t; }
+
+// A line chart by hour of the day (0 to 23). o = {title, desc, series:[{name,color,dash,points:[{hour,v}]}], unit, digits, zero}
+function hourChart(o) {
+  const K = { grid: cv("--line"), text: cv("--muted"), ring: cv("--card") };
+  const wrap = h("div", { class: "chart" }, h("div", { class: "ct" }, o.title), h("div", { class: "cdesc" }, o.desc));
+  const pts = o.series.flatMap((s) => s.points.filter((p) => p.v !== null));
+  if (pts.length < 2) { wrap.append(h("div", { class: "empty" }, o.emptyText || "Not enough data for this chart.")); return wrap; }
+  const fmt = (v) => (v === null || v === undefined ? "–" : Number(v).toLocaleString("en-GB", { minimumFractionDigits: 0, maximumFractionDigits: o.digits ?? 0 }));
+  const W = Math.max(260, ($("#hview").clientWidth || 380) - 22), H = 140, m = { l: 38, r: 10, t: 8, b: 20 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const all = pts.map((p) => p.v);
+  let lo = o.zero ? 0 : Math.min(...all), hi = Math.max(...all);
+  if (!o.zero) { const pad = (hi - lo || 1) * 0.12; lo -= pad; hi += pad; } else hi += (hi || 1) * 0.1;
+  const X = (hr) => m.l + (hr / 23) * pw, Y = (v) => m.t + (1 - (v - lo) / (hi - lo || 1)) * ph;
+  const g = [];
+  for (const v of niceTicks(lo, hi, 3)) {
+    g.push(sv("line", { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), stroke: K.grid, "stroke-width": 1, opacity: 0.8 }));
+    g.push(sv("text", { x: m.l - 6, y: Y(v) + 3.5, "text-anchor": "end", "font-size": 10.5, fill: K.text }, fmt(v)));
+  }
+  for (const hr of [0, 6, 12, 18, 23]) g.push(sv("text", { x: X(hr), y: H - 5, "text-anchor": hr === 0 ? "start" : hr === 23 ? "end" : "middle", "font-size": 10.5, fill: K.text }, String(hr).padStart(2, "0") + "h"));
+  const dots = [];
+  for (const s of o.series) {
+    const byH = new Map(s.points.filter((p) => p.v !== null).map((p) => [p.hour, p.v]));
+    let d = "", prev = null;
+    for (let hr = 0; hr < 24; hr++) {
+      if (!byH.has(hr)) { prev = null; continue; }
+      d += (prev === null ? "M" : "L") + X(hr).toFixed(1) + " " + Y(byH.get(hr)).toFixed(1) + " ";
+      prev = hr;
+    }
+    g.push(sv("path", { d, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round", "stroke-dasharray": s.dash || null }));
+    for (const [hr, v] of byH) if (byH.size < 24) g.push(sv("circle", { cx: X(hr), cy: Y(v), r: 2.5, fill: s.color }));        // single points stay visible
+    s.byH = byH;
+    dots.push(sv("circle", { r: 4, fill: s.color, stroke: K.ring, "stroke-width": 2, visibility: "hidden" }));
+  }
+  const cross = sv("line", { y1: m.t, y2: H - m.b, stroke: K.text, "stroke-width": 1, visibility: "hidden" });
+  const hit = sv("rect", { x: m.l, y: m.t, width: pw, height: ph + m.b, fill: "transparent" });
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": `${o.title}: ${o.series.map((s) => s.name).join(", ")}` }, g, cross, dots, hit);
+  const tip = h("div", { class: "ctip", style: "display:none" });
+  hit.addEventListener("mousemove", (e) => {
+    const r = svg.getBoundingClientRect(), px = ((e.clientX - r.left) / r.width) * W;
+    const hr = Math.max(0, Math.min(23, Math.round(((px - m.l) / pw) * 23)));
+    const x = X(hr);
+    cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
+    o.series.forEach((s, k) => {
+      const v = s.byH.get(hr);
+      dots[k].setAttribute("visibility", v === undefined ? "hidden" : "visible");
+      if (v !== undefined) { dots[k].setAttribute("cx", x); dots[k].setAttribute("cy", Y(v)); }
+    });
+    tip.replaceChildren(h("b", {}, `${String(hr).padStart(2, "0")}:00 to ${String(hr).padStart(2, "0")}:59`),
+      ...o.series.flatMap((s) => [h("br"), `${o.series.length > 1 ? s.name + ": " : ""}${s.byH.has(hr) ? fmt(s.byH.get(hr)) + (o.unit ? " " + o.unit : "") : "no data"}`]));
+    tip.style.display = "block";
+    const tw = tip.offsetWidth || 120, left = Math.min(Math.max((x / W) * r.width - tw / 2, 0), r.width - tw);
+    tip.style.left = left + 10 + "px"; tip.style.top = "52px";
+  });
+  hit.addEventListener("mouseleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); dots.forEach((d) => d.setAttribute("visibility", "hidden")); });
+  if (o.series.length > 1) wrap.append(h("div", { class: "lg" }, o.series.map((s) => h("span", {}, h("i", { style: `background:${s.color}` }), s.name))));
+  wrap.append(svg, tip);
+  return wrap;
+}
+
+function hxBars(bands, total) {
+  return h("div", { class: "hbars" }, bands.map((b) => h("div", { class: "hbar" },
+    h("span", { class: "l" }, HX_BANDS[b.name] || b.name),
+    h("span", { class: "tr" }, h("i", { style: `width:${Math.max(b.n ? 2 : 0, b.pct || 0)}%` })),
+    h("span", { class: "n num" }, `${nf(b.n)} · ${hxNum(b.pct, "%", 0)}`))));
+}
+
+function hxRouteRow(r) {
+  const metric = { cv: `CV ${hxNum(r.cv, "", 2)}`, regular: `CV ${hxNum(r.cv, "", 2)}`, bunched: hxNum(r.pct_bunched, "%"), wait: hxNum(r.excess_wait_min, " min"),
+    headway: hxNum(r.median_headway_min, " min"), buffer: hxNum(r.buffer_index, "", 2) }[hxSort];
+  const detail = [`usual gap ${hxNum(r.median_headway_min, " min")}`, `bunched ${hxNum(r.pct_bunched, "%")}`, `long gaps ${hxNum(r.pct_long_gap, "%")}`,
+    `extra wait ${hxNum(r.excess_wait_min, " min")}`, r.band || null, hxSort === "buffer" ? `buffer index ${hxNum(r.buffer_index, "", 2)}` : null, r.openable ? null : "not in the current GTFS"].filter(Boolean).join(" · ");
+  return h("div", { class: "mrow", ...(r.openable ? { onclick: () => openRoute(r) } : { style: "cursor:default" }) },
+    h("div", { class: "a" }, `Route ${r.route}`), h("div", { class: "r" }, metric), h("div", { class: "b" }, detail),
+    r.openable ? h("button", { class: "go", onclick: (e) => { e.stopPropagation(); openRoute(r); } }, "open route") : null);
+}
+
+async function loadHxRoutes() {
+  const box = $("#hxlist");
+  if (!box) return;
+  const seq = ++hxRSeq;
+  let d;
+  try { d = await getJSON(`/history/routes?sort=${enc(hxSort)}&q=${enc(hxQuery)}&limit=${hxLimit}`); }
+  catch (e) { if (seq === hxRSeq) box.replaceChildren(h("div", { class: "msg err" }, "Could not load the routes: " + e.message)); return; }
+  if (seq !== hxRSeq || !$("#hxlist")) return;
+  const kids = d.rows.map(hxRouteRow);
+  if (!d.rows.length) kids.push(h("div", { class: "none", style: "color:var(--muted)" }, hxQuery ? "No ranked route fits this text." : "No route can be ranked yet."));
+  if (d.n > 10) kids.push(h("button", { class: "moreb", onclick: () => { hxLimit = hxLimit > 10 ? 10 : 30; loadHxRoutes(); } }, hxLimit > 10 ? "Show only the first 10" : `Show 30 (of ${nf(d.n)})`));
+  box.replaceChildren(h("div", { class: "mhint", style: "margin:0 0 2px" }, `${nf(d.n)} route${d.n === 1 ? "" : "s"}${hxQuery ? " fit your text" : " ranked"}, ordered by: ${d.label}.`), ...kids);
+}
+
+function hxPickHot(i) {
+  hxSel = hxSel === i ? null : i;
+  hxRows.forEach((el, k) => el.classList.toggle("hsel", k === hxSel));
+  drawHxMap();
+  const r = hxSel !== null ? hxCache.hs.rows[hxSel] : null;
+  if (r && r.line && r.line.length) map.fitBounds(r.line, { padding: [90, 90], maxZoom: 17 });
+}
+
+function drawHxMap() {
+  histLayer.clearLayers(); histLayerRoute = null;
+  if (!hxCache || !$("#pane-history").classList.contains("active")) return;
+  const bounds = [];
+  hxCache.hs.rows.forEach((r, i) => {
+    if (!r.line || r.line.length < 2) return;
+    r.line.forEach((q) => bounds.push(q));
+    const sel = hxSel === i, dim = hxSel !== null && !sel, w = sel ? 8 : 5;
+    L.polyline(r.line, { color: cv("--casing"), weight: w + 4, opacity: dim ? 0.3 : 0.9, interactive: false }).addTo(histLayer);
+    L.polyline(r.line, { color: C_HOT, weight: w, opacity: dim ? 0.35 : 0.9 }).bindTooltip(`${r.from_stop} → ${r.to_stop}: ${r.median_kmh} km/h`, { sticky: true }).on("click", () => hxPickHot(i)).addTo(histLayer);
+  });
+  if (hxFit && bounds.length) { map.fitBounds(bounds, { padding: [40, 40], maxZoom: 14 }); hxFit = false; }
+}
+
+function historyPanel(c) {
+  const s = c.s, out = [];
+  out.push(h("div", { class: "mon-head" }, h("span", { class: "t" }, "History"), h("span", { class: "histtag" }, "ALL COLLECTED DAYS")));
+  if (!s.available) {
+    out.push(h("div", { class: "msg" }, "There are no analytics tables yet, so there is no history to show."));
+    out.push(h("p", { class: "hint" }, "Make them once from the collected days (they are the same tables as in the report):"));
+    out.push(h("pre", { class: "cmd" }, s.command));
+    out.push(h("p", { class: "hint" }, `The page looks for them in ${s.folder}.`));
+    return out;
+  }
+  const t = s.tiles || {};
+  out.push(h("p", { class: "hx-sub" }, `${hxRange(s.days)}. These numbers are measured from our own collected bus positions, never from the timetable. They cover only the hours that were collected.`));
+  out.push(h("div", { class: "tiles" },
+    hxTile("Days collected", String(s.days.n), `${fmtDay(s.days.first)} to ${fmtDay(s.days.last)}`),
+    hxTile("Bus gaps measured", t.headways === undefined ? "–" : nf(t.headways), `on ${nf(t.route_ids || 0)} route IDs`, "The time between two buses of one route ID at one stop (10 s to 45 min)."),
+    hxTile("Bunched", hxNum(t.pct_bunched, "%"), "buses under 25% of the usual gap · random arrivals would give about 16%", "Share of all measured gaps that were bunched (shorter than 25% of the usual gap of that route, day and hour)."),
+    hxTile("Long gaps", hxNum(t.pct_long_gap, "%"), "over 2× the usual gap · random ≈ 25%", "A missed ping can look like a long gap, so this is an upper estimate. Bunching is the safer signal."),
+    hxTile("Long halts", t.halts ? nf(t.halts.total) : "–", t.halts ? `${nf(t.halts.on_route)} on the route · ${nf(t.halts.terminal)} at terminals` : "", "A bus needed more than 5 minutes and more than 6× the usual time between two stops."),
+    hxTile("Slow road stretches", t.hotspot_pairs === undefined ? "–" : nf(t.hotspot_pairs), "stop pairs slow on 3+ routes")));
+  if (t.bands) {
+    out.push(h("div", { class: "msec" }, h("div", { class: "mh" }, h("i", { style: `background:${C_GREEN}` }), "How regular is the spacing of the routes?", h("span", { class: "n" }, nf(t.ranked_routes))),
+      h("div", { class: "mhint" }, `Routes with at least 30 different bus pairs, grouped by CV of their gaps (0 = perfectly even, about 1 = buses arrive like random arrivals, over 1.2 = clustered).`), hxBars(t.bands, t.ranked_routes)));
+  }
+  // charts by hour
+  const sp = s.speed_by_hour, bb = s.bunching_by_hour, fl = s.fleet_by_hour;
+  if (sp) out.push(hourChart({ title: "Bus speed by hour", desc: "Median speed between two stops, weekday and weekend. It includes standing at stops. The slowest hours show the busy traffic.",
+    series: [{ name: "weekday", color: C_GREEN, points: sp.weekday.map((p) => ({ hour: p.hour, v: p.kmh })) }, { name: "weekend", color: C_AMBER, points: sp.weekend.map((p) => ({ hour: p.hour, v: p.kmh })) }],
+    unit: "km/h", digits: 1, zero: true, emptyText: "Not enough hours with data." }));
+  if (bb) out.push(hourChart({ title: "Bunching and long gaps by hour", desc: "Share of the measured gaps, all routes together. Only hours with at least 500 gaps are shown.",
+    series: [{ name: "bunched", color: C_BUNCH, points: bb.map((p) => ({ hour: p.hour, v: p.pct_bunched })) }, { name: "long gaps", color: C_AMBER, points: bb.map((p) => ({ hour: p.hour, v: p.pct_gap })) }],
+    unit: "%", digits: 1, zero: true }));
+  if (fl) out.push(hourChart({ title: "Which hours were collected", desc: "Different buses seen per hour (median over the days). A hole in the line means that hour was not collected, and nothing is known about it.",
+    series: [{ name: "buses seen", color: C_GREEN, points: fl.map((p) => ({ hour: p.hour, v: p.median_buses })) }], digits: 0, zero: true }));
+  if (sp || bb || fl) {
+    const hrs = [...Array(24).keys()];
+    const g = (arr, hr, key) => { const p = (arr || []).find((x) => x.hour === hr); return p ? p[key] : null; };
+    const rows = hrs.filter((hr) => g(sp && sp.weekday, hr, "kmh") !== null || g(sp && sp.weekend, hr, "kmh") !== null || g(bb, hr, "pct_bunched") !== null || g(fl, hr, "median_buses") !== null);
+    out.push(h("details", { class: "all" }, h("summary", {}, "Table of these numbers by hour"),
+      h("table", {}, h("tr", {}, ["hour", "km/h weekday", "km/h weekend", "bunched %", "long gaps %", "buses seen"].map((x) => h("td", {}, x))),
+        rows.map((hr) => h("tr", {}, [String(hr).padStart(2, "0") + "h", g(sp && sp.weekday, hr, "kmh"), g(sp && sp.weekend, hr, "kmh"), g(bb, hr, "pct_bunched"), g(bb, hr, "pct_gap"), g(fl, hr, "median_buses")].map((x) => h("td", {}, x === null ? "–" : String(x))))))));
+  }
+  // routes
+  const sel = h("select", { id: "hxsort", "aria-label": "Order of the routes" }, HX_SORTS.map(([k, l]) => h("option", { value: k, ...(k === hxSort ? { selected: "" } : {}) }, l)));
+  sel.onchange = () => { hxSort = sel.value; hxLimit = 10; loadHxRoutes(); };
+  const q = h("input", { id: "hxq", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "Find a route, e.g. 764UP", value: hxQuery });
+  q.oninput = () => { clearTimeout(hxQTimer); hxQTimer = setTimeout(() => { hxQuery = q.value; hxLimit = 10; loadHxRoutes(); }, 250); };
+  out.push(h("div", { class: "msec" }, h("div", { class: "mh" }, h("i", { style: "background:var(--green)" }), "Routes"),
+    h("div", { class: "mhint" }, "Click a route to open it in the Buses tab: its history card is at the top. Only routes with enough bus pairs are ranked."),
+    h("div", { class: "row", style: "margin:6px 0" }, sel), q, h("div", { id: "hxlist", style: "margin-top:6px" }, h("div", { class: "msg" }, "Loading routes…"))));
+  // hotspots
+  hxRows = [];
+  const hot = c.hs;
+  out.push(monSection("Slow road stretches", C_HOT, hot.n, "One stop to the next, slow on 3 or more route IDs (100+ measurements, not at the route ends). Slowest first; the worst 10 are on the map in purple. Click a row to zoom.",
+    hot.rows.map((r, i) => { const el = h("div", { class: "mrow", onclick: () => hxPickHot(i) },
+      h("div", { class: "a" }, `${r.from_stop} → ${r.to_stop}`), h("div", { class: "r" }, hxNum(r.median_kmh, " km/h")),
+      h("div", { class: "b" }, `${r.routes} routes · ${nf(r.observations)} measurements${r.line ? "" : " · position not known"}`)); hxRows.push(el); return el; }),
+    "No stop pair was slow on three or more routes in the collected days."));
+  // busiest stops
+  const bs = c.st;
+  out.push(monSection("Busiest stops", C_GREEN, bs.n, "Bus passes per day in the collected hours. Click a stop to see its stop board.",
+    bs.rows.map((r) => h("div", { class: "mrow", ...(r.lat !== null ? { onclick: () => openStopBoard({ stop_id: r.stop_id, name: r.name, lat: r.lat, lon: r.lon, routes: r.routes }) } : { style: "cursor:default" }) },
+      h("div", { class: "a" }, r.name), h("div", { class: "r" }, `${nf(r.passes_per_day)} / day`),
+      h("div", { class: "b" }, `${r.routes} route IDs · ${nf(r.buses)} different buses`))),
+    "No stop table yet."));
+  // halts and slow windows
+  const hl = c.hl;
+  if (hl.available) {
+    out.push(h("div", { class: "msec" }, h("div", { class: "mh" }, h("i", { style: `background:${cv("--red")}` }), "Long halts", h("span", { class: "n" }, nf(hl.total))),
+      h("div", { class: "mhint" }, `A bus needed more than ${hl.min_minutes} minutes and more than ${hl.factor}× the usual time between two stops. ${nf(hl.terminal)} were at the route ends (terminals, normal) and ${nf(hl.on_route)} on the route. A halt can be a break, a parked bus, a jam or a ping problem, so it is not proof of a fault.`),
+      h("div", { class: "hbars" }, hl.by_length.map((b) => h("div", { class: "hbar" }, h("span", { class: "l" }, b.name + " (on route)"),
+        h("span", { class: "tr" }, h("i", { style: `width:${hl.on_route ? Math.max(b.n ? 2 : 0, (100 * b.n) / hl.on_route) : 0}%` })), h("span", { class: "n num" }, nf(b.n))))),
+      hl.top_routes.length ? h("div", { class: "hint" }, "Routes with most halts on the route:") : null,
+      h("div", { class: "rchips" }, hl.top_routes.map((r) => h("button", { onclick: () => openRoute(r) }, `${r.route} (${nf(r.n)})`)))));
+    if (hl.top_slow_window_routes.length) out.push(h("div", { class: "msec" }, h("div", { class: "mh" }, h("i", { style: `background:${C_AMBER}` }), "Slow windows", h("span", { class: "n" }, nf(s.route_slow_windows || 0))),
+      h("div", { class: "mhint" }, `15-minute windows where a route was at least ${hl.slow_ratio}× slower than its usual time for that hour (after the normal rush-hour pattern is removed).`
+        + (s.city_slow ? ` City-wide, ${nf(s.city_slow.slow_windows)} of ${nf(s.city_slow.windows_checked)} windows were 1.15× slower or more${s.city_slow.highest ? ` (highest ${s.city_slow.highest}×)` : ""}.` : "")),
+      h("div", { class: "hint" }, "Routes with most slow windows:"),
+      h("div", { class: "rchips" }, hl.top_slow_window_routes.map((r) => h("button", { onclick: () => openRoute(r) }, `${r.route} (${nf(r.n)})`)))));
+  }
+  out.push(h("div", { class: "monnote" }, `Tables read from ${s.folder}. Run  ${s.command}  again after new days are added; this page then shows the new numbers. Gaps longer than 45 minutes are dropped, so routes with rare buses are under-counted.`
+    + (s.problems && s.problems.length ? " Problem reading: " + s.problems.join("; ") : "")));
+  return out;
+}
+
+async function refreshHistory() {
+  if (!$("#pane-history").classList.contains("active")) return;
+  const seq = ++hxSeq;
+  let s, hs, st, hl;
+  try { [s, hs, st, hl] = await Promise.all([getJSON("/history/summary"), getJSON("/history/hotspots?limit=10"), getJSON("/history/stops?limit=10"), getJSON("/history/halts")]); }
+  catch (e) { if (seq === hxSeq) $("#hview").replaceChildren(h("div", { class: "msg err" }, "Could not load the history: " + e.message)); return; }
+  if (seq !== hxSeq) return;
+  hxCache = { s, hs, st, hl };
+  paintHistory();
+}
+function paintHistory() {
+  if (!hxCache) return;
+  $("#hview").replaceChildren(...historyPanel(hxCache));
+  hxRows.forEach((el, k) => el.classList.toggle("hsel", k === hxSel));
+  drawHxMap();
+  if (hxCache.s.available) loadHxRoutes();
+}
+let hxResize = 0;
+window.addEventListener("resize", () => { clearTimeout(hxResize); hxResize = setTimeout(() => { if (hxCache && $("#pane-history").classList.contains("active")) paintHistory(); }, 200); });
+
+// ---- the history card at the top of a route in the Buses tab
+const hcCache = new Map();            // route_id -> {node, at}: the same node is shown again at every refresh of the route, so a fold-out stays open
+function showSection(rid, s) {
+  histLayer.clearLayers(); histLayerRoute = rid;
+  if (!s.line || s.line.length < 2) return;
+  L.polyline(s.line, { color: cv("--casing"), weight: 11, opacity: 0.9, interactive: false }).addTo(histLayer);
+  L.polyline(s.line, { color: C_HOT, weight: 7, opacity: 0.9, interactive: false }).addTo(histLayer);
+  map.fitBounds(s.line, { padding: [90, 90], maxZoom: 17 });
+}
+function fillHistCard(node, d) {
+  const note = (t) => node.replaceChildren(h("div", { class: "hs", style: "margin:0" }, t));
+  if (!d.available) return note(`No history tables yet, so there is no history card. Make them once with:  ${d.command}`);
+  if (!d.found) return note("This route ID was not seen in the collected days (or had no usable arrivals), so there is no history for it.");
+  const sp = d.spacing, rl = d.reliability, sw = d.slow_windows, ht = d.halts, bm = d.benchmarks;
+  let verdict;
+  const place = (pct, good, worst, best) => (pct === null || pct === undefined ? null : pct < 1 ? worst : pct > 99 ? best : `${good} than ${Math.round(pct)}% of routes`);
+  if (sp && sp.ranked) {
+    const a = place(sp.cv_better_than_pct, "more regular", "the least regular of all", "the most regular of all"), b = place(sp.bunched_better_than_pct, "less bunched", "the most bunched of all", "the least bunched of all");
+    verdict = `Spacing is ${sp.band} (CV ${hxNum(sp.cv, "", 2)}). ${[a, b].filter(Boolean).map((t, i) => (i ? "it is " : "It is ") + t).join(", and ")} (among ${nf(sp.n_ranked)} ranked routes).`;
+  }
+  else if (sp) verdict = `Only ${nf(sp.bus_pairs)} different bus pairs were seen (${sp.min_pairs} are needed to rank a route), so read these numbers with care.`;
+  else verdict = "No gaps between buses could be measured on this route (buses too rare, or too few days).";
+  const tiles = [
+    hxTile("Usual gap", sp ? hxNum(sp.median_headway_min, " min") : "–", sp ? `${nf(sp.headways)} gaps measured` : "no gaps", "Median time between two buses of this route ID at a stop."),
+    hxTile("Bunched", sp ? hxNum(sp.pct_bunched, "%") : "–", `random arrivals ≈ ${bm.random_pct_bunched}%`, "Share of the gaps shorter than 25% of the usual gap of that day and hour."),
+    hxTile("Long gaps", sp ? hxNum(sp.pct_long_gap, "%") : "–", `random arrivals ≈ ${bm.random_pct_long_gap}%`, "Share of the gaps longer than 2× the usual gap. A missed ping can look like a long gap."),
+    hxTile("Extra waiting", sp ? hxNum(sp.excess_wait_min, " min") : "–", sp ? `average wait ${hxNum(sp.avg_wait_min, " min")}, ${hxNum(sp.even_wait_min, " min")} if buses were even` : "",
+      "How much longer a passenger who arrives at a random time waits because the buses are not evenly spaced."),
+    hxTile("Speed", rl ? hxNum(rl.median_speed_kmh, " km/h") : "–", "median between stops, collected hours", "Includes standing at stops."),
+    hxTile("Buffer index", rl && rl.enough ? hxNum(rl.buffer_index, "", 2) : "–", rl && rl.enough ? `higher = less predictable · steadier than ${hxNum(rl.buffer_better_than_pct, "%", 0)} of routes` : rl ? `only ${rl.sections} stop pairs with enough data` : "not enough data",
+      "(slowest 10% time − median time) ÷ median time of a stop pair; the median over the stop pairs of the route.")];
+  const more = [];
+  if (sw) {
+    more.push(h("div", { class: "hs", style: "margin:6px 0 2px" }, `Slow windows: ${nf(sw.n)} (15 minutes at ${sw.threshold}× the usual time or worse)`));
+    sw.worst.forEach((w) => more.push(h("div", { class: "b hx-line" }, `${w.when} · ${hxNum(w.ratio, "×", 2)} usual · ${nf(w.observations)} measurements`)));
+  }
+  if (ht) more.push(h("div", { class: "hs", style: "margin:8px 0 2px" }, `Long halts: ${nf(ht.total)} (${nf(ht.on_route)} on the route, ${nf(ht.terminal)} at terminals)` + (ht.longest_on_route_min ? `, the longest on the route ${hxNum(ht.longest_on_route_min, " min")}` : "")));
+  if (d.slowest_sections && d.slowest_sections.length) {
+    more.push(h("div", { class: "hs", style: "margin:8px 0 2px" }, "Slowest stretches of this route (click to see on the map)"));
+    d.slowest_sections.forEach((s) => more.push(h("div", { class: "mrow", onclick: () => showSection(d.route_id, s) },
+      h("div", { class: "a" }, `${s.from_stop} → ${s.to_stop}`), h("div", { class: "r" }, hxNum(s.median_kmh, " km/h")), h("div", { class: "b" }, `${nf(s.observations)} measurements${s.line ? "" : " · position not known"}`))));
+  }
+  node.replaceChildren(
+    h("div", { class: "ht" }, "History of this route", h("span", { class: "histtag", style: "margin-left:8px" }, hxRange(d.days))),
+    h("div", { class: "verdict" }, verdict),
+    h("div", { class: "tiles" }, tiles),
+    h("details", { class: "all" }, h("summary", {}, "More: slow windows, long halts, slowest stretches"), ...more),
+    h("div", { class: "hs", style: "margin:8px 0 0" }, "From the collected hours only, measured between buses; nothing is compared with the timetable. The numbers are the same as in the History tab."));
+}
+function histCard(rid) {
+  const hit = hcCache.get(rid);
+  if (hit && Date.now() - hit.at < 600000) return hit.node;
+  const node = h("div", { class: "hcard" }, h("div", { class: "hs", style: "margin:0" }, "Loading the history of this route…"));
+  hcCache.set(rid, { node, at: Date.now() });
+  getJSON("/history/route?route_id=" + enc(rid)).then((d) => fillHistCard(node, d))
+    .catch((e) => { node.replaceChildren(h("div", { class: "hs", style: "margin:0" }, "The history of this route could not be loaded: " + e.message)); hcCache.delete(rid); });
+  return node;
+}
+
 // ---------------------------------------------------------------- tabs
 function showTab(name) {
-  for (const t of ["buses", "plan", "board", "feed", "monitor"]) {
+  for (const t of ["buses", "plan", "board", "feed", "monitor", "history"]) {
     const tb = $("#tab-" + t);
     if (tb) tb.classList.toggle("active", t === name);
     $("#pane-" + t).classList.toggle("active", t === name);
@@ -1496,10 +1812,15 @@ function showTab(name) {
   clearInterval(feedTimer);
   clearInterval(monTimer);
   drawLayer.clearLayers();
+  histLayer.clearLayers(); histLayerRoute = null;
   busMgr.clear();
   allMgr.clear();
   stopMgr.clear();
-  if (name === "monitor") {
+  if (name === "history") {
+    setPick(null);
+    hxFit = true;                                     // zoom to the slow stretches once when the tab opens
+    refreshHistory();
+  } else if (name === "monitor") {
     setPick(null);
     monTimer = setInterval(refreshMonitor, 15000);
     refreshMonitor();
@@ -1522,6 +1843,7 @@ function showTab(name) {
 }
 $("#tab-buses").onclick = () => showTab("buses");
 $("#tab-feed").onclick = () => showTab("feed");
+$("#tab-history").onclick = () => showTab("history");
 $("#monbtn").onclick = () => showTab($("#pane-monitor").classList.contains("active") ? prevTab : "monitor");
 $("#unres").onclick = () => showTab("feed");
 $("#tab-plan").onclick = () => showTab("plan");
@@ -1646,7 +1968,8 @@ function redrawForTheme() {                       // colours used in JavaScript 
   if ($("#pane-monitor").classList.contains("active") && monCache) {
     drawMonitorMap(monCache.live, monCache.all);
     $("#mview").replaceChildren(...monitorPanel(monCache.live, monCache.hist));
-  } else if ($("#pane-buses").classList.contains("active")) refreshBuses();
+  } else if ($("#pane-history").classList.contains("active") && hxCache) paintHistory();
+  else if ($("#pane-buses").classList.contains("active")) refreshBuses();
 }
 document.querySelectorAll("#themesw button").forEach((b) => { b.onclick = () => { applyTheme(b.dataset.pref, true); redrawForTheme(); }; });
 if (sysDark) sysDark.addEventListener("change", () => { if (themePref === "system") { applyTheme("system", false); redrawForTheme(); } });

@@ -214,4 +214,62 @@ check(appmod.history_halts()["available"] is False, "GET /history/halts without 
 appmod.state["history"] = hist.History(tmp / "nothing_here")
 check(appmod.history_summary()["available"] is False and appmod.history_route("R534")["available"] is False, "endpoints without any table: 'not available' answers")
 
+# ------------------------------------------------------------------ where bunching and long halts happen (map layers)
+print("places of long halts and bunching")
+sys.path.insert(0, str(ROOT / "analysis"))
+import bunching_places as bpl  # noqa: E402
+
+pl = tmp / "places"
+pl.mkdir()
+stp = pd.DataFrame({"prev_stop_id": ["534_0_3"] * 5 + ["534_0_9"] * 3 + ["nowhere_a"] * 2 + ["534_0_0"] * 6,
+                    "stop_id": ["534_0_4"] * 5 + ["534_0_10"] * 3 + ["nowhere_b"] * 2 + ["534_0_1"] * 6,
+                    "route_id": ["R534"] * 5 + ["R425"] * 3 + ["R_OLD"] * 2 + ["R534"] * 6,
+                    "vehicle_id": ["b1", "b1", "b2", "b3", "b3", "b4", "b4", "b5", "b6", "b6", "b7", "b7", "b7", "b7", "b7", "b7"],
+                    "kind": ["on route"] * 10 + ["terminal"] * 6, "took_min": [8, 9, 12, 7, 20, 6, 6, 15, 30, 9, 10, 11, 12, 13, 14, 60]})
+stp.to_csv(pl / "stalls.csv", index=False)
+hp_ = hist.History(pl)
+r = hp_.halt_places(10, False, hist.stop_fn(d), hist.pair_line_fn(d))
+check(r["available"] and r["n_halts"] == 10 and r["n"] == 3 and r["rows"][0]["n"] == 5, "halt places: route ends are left out, the busiest pair is first")
+top = r["rows"][0]
+check(top["buses"] == 3 and top["routes"] == 1 and top["median_min"] == 9 and top["longest_min"] == 20 and top["at_route_end"] is False, "halt places: buses, routes, median and longest minutes")
+check(top["line"] and len(top["line"]) >= 2 and top["from_stop"] and top["to_stop"], "halt places: names and a road line for the map")
+check([x["n"] for x in r["rows"]] == sorted([x["n"] for x in r["rows"]], reverse=True), "halt places: the biggest number of halts first")
+check(any(x["line"] is None for x in r["rows"]), "halt places: a pair that is not in the GTFS has no line but is still listed")
+re_ = hp_.halt_places(10, True)
+check(re_["n_halts"] == 16 and re_["n"] == 4 and re_["rows"][0]["n"] == 6 and re_["rows"][0]["at_route_end"] is True, "halt places: with route ends the terminal queue comes first and is marked")
+check(len(hp_.halt_places(1)["rows"]) == 1, "halt places: limit")
+none_ = hist.History(tmp / "nothing_here").halt_places()
+check(none_["available"] is False, "halt places: no stalls table, not available")
+js(r)
+
+by = pd.DataFrame({"stop_id": ["s1", "s2", "s3", "534_0_5"], "stop_name": ["One", "Two", "Three", ""], "routes": [3, 5, 2, 4], "headways": [500, 150, 60, 400], "bunched": [90, 50, 30, 40],
+                   "long_gaps": [50, 20, 5, 40], "headways_mid": [450, 140, 55, 380], "bunched_mid": [60, 45, 25, 36],
+                   "pct_bunched": [18.0, 33.3, 50.0, 10.0], "pct_bunched_mid": [13.3, 32.1, 45.5, 9.5]})
+by.to_csv(pl / "bunching_by_stop.csv", index=False)
+hb_ = hist.History(pl)
+b1 = hb_.bunch_places(10, False, hist.stop_fn(d))
+check(b1["available"] and [x["stop_id"] for x in b1["rows"]] == ["s1", "s2", "534_0_5"] and b1["min_headways"] == 100, "bunch places: ranked by bunched gaps, the stop with under 100 gaps is left out")
+check(b1["rows"][0]["bunched"] == 60 and b1["rows"][0]["headways"] == 450, "bunch places: without route ends the 'mid' columns are used")
+b2 = hb_.bunch_places(10, True, hist.stop_fn(d))
+check(b2["rows"][0]["bunched"] == 90 and b2["rows"][0]["headways"] == 500, "bunch places: with route ends all gaps are used")
+check(b2["overall_pct"] == round(100 * (90 + 50 + 30 + 40) / (500 + 150 + 60 + 400), 1), "bunch places: the overall % covers all stops of the table (also those with few gaps)")
+js(b1)
+nb_ = hist.History(tmp / "nothing_here").bunch_places()
+check(nb_["available"] is False and "bunching_places.py" in nb_["command"], "bunch places: no table, not available, gives the command")
+os_ = hist.History(tmp / "demo_analytics").bunch_places()
+check(os_["available"] is False, "bunch places: other tables present but not this one, not available")
+
+appmod.state["history"] = hb_
+check(appmod.history_bunch_places(10, False)["available"] and appmod.history_halt_places(10, False)["available"], "GET /history/bunch_places and /history/halt_places")
+check(appmod.history_halt_places(10, True)["ends"] is True, "endpoint: the 'ends' switch is passed on")
+appmod.state["history"] = hist.History(tmp / "nothing_here")
+check(appmod.history_bunch_places(10, False)["available"] is False and appmod.history_halt_places(10, False)["available"] is False, "endpoints without the tables: not available, no error")
+
+# the script that makes the stop table: its totals must be the totals of monitor_analytics
+out_ = tmp / "bp_out"
+bp_df = bpl.by_stop(h_, a, {})
+check(int(bp_df["headways"].sum()) == len(h_) and int(bp_df["bunched"].sum()) == int(h_["bunched"].sum()), "bunching_places.py: totals of the stop table = totals of monitor_analytics")
+check((bp_df["headways_mid"] <= bp_df["headways"]).all() and (bp_df["bunched_mid"] <= bp_df["bunched"]).all(), "bunching_places.py: 'mid' counts are never more than all counts")
+check(set(bp_df.columns) >= {"stop_id", "stop_name", "routes", "headways", "bunched", "pct_bunched", "headways_mid", "bunched_mid", "pct_bunched_mid"}, "bunching_places.py: columns")
+
 print(f"\nALL {ok} CHECKS PASSED")

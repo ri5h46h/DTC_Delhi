@@ -254,6 +254,19 @@ def history_stops(limit: int = Query(10, ge=1, le=100)):
     return _ask(history().stops, limit, hist.stop_fn(dash()))
 
 
+@app.get("/history/bunch_places", summary="History tab: stops with most bunched gaps (needs data/analytics/bunching_by_stop.csv)",
+         description="Made by `uv run python analysis/bunching_places.py`. `ends=false` leaves out the first and last 3 stops of a route (terminal queues). "
+                     "Stops with fewer than 100 measured gaps are not listed.")
+def history_bunch_places(limit: int = Query(10, ge=1, le=100), ends: bool = Query(False)):
+    return _ask(history().bunch_places, limit, ends, hist.stop_fn(dash()))
+
+
+@app.get("/history/halt_places", summary="History tab: stop pairs where most long halts happened",
+         description="`ends=false` leaves out halts at the first and last 3 stops of a route (terminal queues are normal).")
+def history_halt_places(limit: int = Query(10, ge=1, le=100), ends: bool = Query(False)):
+    return _ask(history().halt_places, limit, ends, hist.stop_fn(dash()), hist.pair_line_fn(dash()))
+
+
 @app.get("/history/halts", summary="History tab: long halts by kind and length, routes with most halts and slow windows")
 def history_halts():
     return _ask(history().halts, hist.label_fn(dash()))

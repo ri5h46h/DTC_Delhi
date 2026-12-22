@@ -17,6 +17,7 @@ Files read (all optional: a missing file only hides its part of the page):
   congestion_hotspots.csv  stop pairs that are slow on 3 or more route IDs
   busiest_stops.csv        passes per day by stop
   fleet_by_hour.csv        different buses seen per hour of every day (shows which hours were collected)
+  bunching_by_stop.csv     bunched gaps per stop (made by analysis/bunching_places.py; only this one is not made by monitor_analytics.py)
 
 Honest limits (the page says them too):
   * Nothing here is compared with the timetable.
@@ -39,7 +40,7 @@ CITY_SLOW = 1.15        # a city-wide window counts as slow from this ratio (sam
 CITY_MIN_DAYS = 3       # ... and only for hours with at least this many days of data
 BANDS = [(0.5, "regular"), (0.8, "somewhat regular"), (1.2, "random-like"), (math.inf, "clustered")]   # by CV, as in monitor_analytics.py
 FILES = ["route_headway", "route_reliability", "bunching_by_hour", "speed_by_hour", "slow_windows", "city_ratio_by_15min", "stalls",
-         "slowest_sections", "congestion_hotspots", "busiest_stops", "fleet_by_hour"]
+         "slowest_sections", "congestion_hotspots", "busiest_stops", "fleet_by_hour", "bunching_by_stop"]
 SORTS = {                # name -> (column, ascending, label)
     "cv": ("cv", False, "least regular (highest CV)"),
     "bunched": ("pct_bunched", False, "most bunched"),
@@ -49,6 +50,8 @@ SORTS = {                # name -> (column, ascending, label)
     "buffer": ("buffer_index", False, "least predictable (highest buffer index)"),
 }
 RUN_COMMAND = "uv run python analytics/monitor_analytics.py run"
+BUNCH_COMMAND = "uv run python analysis/bunching_places.py"
+MIN_PLACE_HEADWAYS = 100     # a stop needs this many measured gaps to be listed as a bunching place (the percentage of fewer is too uncertain)
 
 
 def band(cv):
@@ -378,6 +381,53 @@ class History:
                 "top_routes": [{"route_id": rid, "route": label(rid), "n": int(n)} for rid, n in top.items()], "top_slow_window_routes": top_sw}
 
 
+    # ------------------------------------------------------------ where things happen (map layers of the History tab)
+    def halt_places(self, limit=10, ends=False, stop_fn=None, line_fn=None):
+        """Stop pairs where most long halts happened. ends=False leaves out the halts at the route ends (terminal queues are normal)."""
+        self._load()
+        st = self._d.get("stalls")
+        if st is None:
+            return {"available": False, "command": RUN_COMMAND, "rows": [], "n": 0}
+        t = st if ends else st[st["kind"] == "on route"]
+        if not len(t):
+            return {"available": True, "ends": bool(ends), "n": 0, "n_halts": 0, "rows": []}
+        t = t.assign(is_terminal=(t["kind"] == "terminal"))
+        g = t.groupby(["prev_stop_id", "stop_id"]).agg(n=("took_min", "size"), routes=("route_id", "nunique"), buses=("vehicle_id", "nunique"),
+                                                        median_min=("took_min", "median"), longest_min=("took_min", "max"), terminal_n=("is_terminal", "sum")).reset_index()
+        g = g.sort_values(["n", "longest_min"], ascending=[False, False])
+        name = (lambda sid: (stop_fn(sid) or (sid,))[0]) if stop_fn is not None else (lambda sid: sid)
+        rows = []
+        for r in g.head(max(1, min(int(limit), 100))).itertuples():
+            row = {"from_stop_id": str(r.prev_stop_id), "to_stop_id": str(r.stop_id), "from_stop": str(name(str(r.prev_stop_id))), "to_stop": str(name(str(r.stop_id))),
+                   "n": int(r.n), "routes": int(r.routes), "buses": int(r.buses), "median_min": _round(r.median_min, 1), "longest_min": _round(r.longest_min, 1),
+                   "at_route_end": bool(r.terminal_n * 2 > r.n), "line": None}
+            if line_fn is not None:
+                try:
+                    row["line"] = line_fn(str(r.prev_stop_id), str(r.stop_id))
+                except Exception:
+                    row["line"] = None
+            rows.append(row)
+        return {"available": True, "ends": bool(ends), "n": int(len(g)), "n_halts": int(len(t)), "rows": rows}
+
+
+    def bunch_places(self, limit=10, ends=False, stop_fn=None):
+        """Stops with most bunched gaps. ends=False counts only stops that are not among the first or last 3 stops of a route."""
+        self._load()
+        bp = self._d.get("bunching_by_stop")
+        if bp is None:
+            return {"available": False, "command": BUNCH_COMMAND, "rows": [], "n": 0}
+        hcol, bcol = ("headways", "bunched") if ends else ("headways_mid", "bunched_mid")
+        tot_h, tot_b = float(bp[hcol].sum()), float(bp[bcol].sum())
+        t = bp[bp[hcol] >= MIN_PLACE_HEADWAYS].sort_values([bcol, hcol], ascending=[False, False])
+        rows = []
+        for r in t.head(max(1, min(int(limit), 100))).itertuples():
+            info = stop_fn(str(r.stop_id)) if stop_fn is not None else None
+            h_, b_ = int(getattr(r, hcol)), int(getattr(r, bcol))
+            rows.append({"stop_id": str(r.stop_id), "name": (info[0] if info and info[0] else str(r.stop_name)), "lat": info[1] if info else None, "lon": info[2] if info else None,
+                         "routes": int(r.routes), "headways": h_, "bunched": b_, "pct_bunched": _round(100 * b_ / h_, 1) if h_ else None})
+        return {"available": True, "ends": bool(ends), "n": int(len(t)), "min_headways": MIN_PLACE_HEADWAYS, "overall_pct": _round(100 * tot_b / tot_h, 1) if tot_h else None, "rows": rows}
+
+
 # ============================ helpers that connect the History to the dashboard's static GTFS (used by app.py)
 def label_fn(dash):
     """route_id -> the short name shown on the page."""
@@ -412,3 +462,4 @@ def stop_fn(dash):
     """stop_id -> (name, lat, lon) or None."""
     st = getattr(dash, "static", None)
     return (lambda sid: st.stops.get(sid)) if st is not None else None
+

@@ -6,6 +6,7 @@ The goal of the project is AI/ML on top of this data: ETA prediction (with a ran
 ### Here's a quick demo of the main tracker:
 [![asciicast](https://asciinema.org/a/0wKSX0izydEBacLp.svg)](https://asciinema.org/a/0wKSX0izydEBacLp)
 
+> [!IMPORTANT]
 > Status: work in progress. The explorer, the collector, arrival detection, the ETA models, the monitoring script and the web dashboard (version 1) work. All results in this README come from the data freeze of **20 December 2026**: 31 collection days (20 Oct to 20 Dec 2026) and 8.7 million stop arrivals. What is still open is in the [Roadmap](#roadmap).
 > This is an academic project (M.Tech, AI and Data Science, public transport monitoring and ETA prediction). It is **not** an official Delhi Government, DTC or DIMTS product.
 
